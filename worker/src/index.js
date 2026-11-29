@@ -30,6 +30,7 @@ import {createActiveOrdersReportPdf,activeOrdersReportFilename} from './active-o
 import {appendOrderPdfFiles} from './order-pdf-attachments.js';
 import {buildOrderXlsx} from './order-xlsx.js';
 import {buildScheduleDisplayHtml} from './schedule-display.js';
+import {buildFabricationDisplayHtml} from './fabrication-tv-page.js';
 export {InventoryStore} from './store.js';
 const MAX_BODY=8*1024*1024;
 const MAX_PDF_BYTES=8*1024*1024;
@@ -145,6 +146,15 @@ export default {
       if(['/fabrication-tv/health','/fabrication-tv/data'].includes(url.pathname)&&request.method==='GET'){
         const result=await store.handle(url.pathname,'GET',{},url.pathname.endsWith('/data')?url.searchParams.get('token'):'',request.headers.get('CF-Connecting-IP')||'unknown',app);
         return response(result.body,result.status,origin);
+      }
+      if(url.pathname.startsWith('/tv/fabrication/')||(url.hostname==='tv.panelstockhq.com'&&url.pathname.startsWith('/fabrication/'))){
+        const code=url.pathname.match(/^\/(?:tv\/)?fabrication\/([a-f0-9]{6})\/?$/i)?.[1];
+        if(!code)return response({error:'Display link is unavailable'},404,origin);
+        if(request.method!=='GET')return response({error:'Method not allowed'},405,origin);
+        const shared=await store.handle('/fabrication-tv/data','GET',{},code,request.headers.get('CF-Connecting-IP')||'unknown',app);
+        if(shared.status!==200)return response(shared.body,shared.status,origin);
+        const page=buildFabricationDisplayHtml(code,randomToken());
+        return new Response(page.html,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow','Content-Security-Policy':page.policy}});
       }
       if(url.pathname==='/live' && request.method==='GET')return store.fetch(request);
       const tvCode=(url.hostname==='tv.panelstockhq.com'&&url.pathname.match(/^\/([a-f0-9]{6})\/?$/i)?.[1])||url.pathname.match(/^\/tv\/([a-f0-9]{6})\/?$/i)?.[1];

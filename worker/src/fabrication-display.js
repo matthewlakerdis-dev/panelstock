@@ -84,7 +84,9 @@ function snapshot(store){
 export function readPublicFabricationDisplay(store,token){
   if(store.env.FABRICATION_DISPLAY_ENABLED!=='true'||!store.read('initialized',false))return null;
   const expected=store.read(TOKEN_KEY,'');
-  if(!expected||typeof token!=='string'||!equal(expected,token))return null;
+  if(!expected||typeof token!=='string')return null;
+  const provided=token.trim();
+  if(!equal(expected,provided)&&!(/^[a-f0-9]{6}$/i.test(provided)&&equal(expected.slice(0,6),provided.toLowerCase())))return null;
   return snapshot(store);
 }
 
@@ -95,7 +97,7 @@ export function handleFabricationDisplay(store,path,method,body,actor){
     check(method==='POST','Method not allowed',405);
     let token=store.read(TOKEN_KEY,'');
     if(!token){token=randomToken();store.ctx.storage.transactionSync(()=>{store.write(TOKEN_KEY,token);store.audit(actor.username,'fabrication-display-share-created');});}
-    return {ok:true,token};
+    return {ok:true,token,code:token.slice(0,6)};
   }
   if(path==='/fabrication-display/data'){check(method==='GET','Method not allowed',405);return snapshot(store);}
   check(path==='/fabrication-display'&&['GET','POST'].includes(method),'Not found',404);

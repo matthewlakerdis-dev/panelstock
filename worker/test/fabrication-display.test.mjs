@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {createHash} from 'node:crypto';
+import {buildFabricationDisplayHtml} from '../src/fabrication-tv-page.js';
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
 import {validateFabricationSettings,fabricationSnapshot,labourFigures,handleFabricationDisplay} from '../src/fabrication-display.js';
 
@@ -73,7 +74,19 @@ test('authenticated settings persist across reads and the public TV credential g
   const result=await api('/fabrication-display',save,admin);assert.equal(result.status,200,JSON.stringify(result));assert.equal(result.body.settings.revision,1);
   assert.equal((await api('/fabrication-display',save,admin)).status,409);
   assert.equal((await api('/fabrication-display/share',{},staff)).status,403);
-  const shared=await api('/fabrication-display/share',{},admin);assert.equal(shared.status,200);
+  const shared=await api('/fabrication-display/share',{},admin);assert.equal(shared.status,200);assert.match(shared.body.code,/^[a-f0-9]{6}$/);assert.equal(shared.body.code,shared.body.token.slice(0,6));
+  const short=await api('/fabrication-tv/data?token='+shared.body.code.toUpperCase());assert.equal(short.status,200);assert.equal(short.body.projects[0].id,id);
+  const shortPage=await mf.dispatchFetch('https://cnc.panelstockhq.com/tv/fabrication/'+shared.body.code);
+  assert.equal(shortPage.status,200);assert.equal(shortPage.headers.get('Referrer-Policy'),'no-referrer');assert.equal(shortPage.headers.get('Cache-Control'),'no-store');
+  const pageHtml=await shortPage.text();assert.ok(pageHtml.includes('PANELSTOCK_FABRICATION_CREDENTIAL='+JSON.stringify(shared.body.code)));assert.ok(!pageHtml.includes(shared.body.token));
+  assert.ok(shortPage.headers.get('Content-Security-Policy').includes("script-src https://web.panelstockhq.com/ 'nonce-"));
+  const alias=await mf.dispatchFetch('https://tv.panelstockhq.com/fabrication/'+shared.body.code);assert.equal(alias.status,200);
+  const wrong=shared.body.code==='000000'?'111111':'000000';
+  assert.equal((await mf.dispatchFetch('http://localhost/tv/fabrication/'+wrong)).status,404);
+  assert.equal((await mf.dispatchFetch('http://localhost/tv/fabrication/not-a-code')).status,404);
+  assert.equal((await mf.dispatchFetch('http://localhost/tv/fabrication/'+shared.body.code,{method:'POST'})).status,405);
+  assert.equal((await api('/projects',undefined,shared.body.code)).status,401);
+  const again=await api('/fabrication-display/share',{},admin);assert.equal(again.body.code,shared.body.code);
   const feed=await api('/fabrication-tv/data?token='+shared.body.token);assert.equal(feed.status,200);assert.equal(feed.body.projects.length,1);assert.equal(feed.body.projects[0].id,id);assert.equal(feed.body.projects[0].labour.estimatedWages,12150);assert.equal(feed.body.projects[0].budget.fabHoursAllocated,320);
   const crossOrigin=await mf.dispatchFetch('http://localhost/fabrication-tv/data?token='+shared.body.token,{headers:{Origin:'https://web.panelstockhq.com'}});assert.equal(crossOrigin.status,200);assert.equal(crossOrigin.headers.get('Access-Control-Allow-Origin'),'https://web.panelstockhq.com');assert.equal((await crossOrigin.json()).projects[0].id,id);
   assert.equal((await api('/fabrication-tv/data',{},shared.body.token)).status,405);
@@ -83,6 +96,13 @@ test('authenticated settings persist across reads and the public TV credential g
   assert.equal((await api('/projects',undefined,admin)).body.projects.length,2);
   const none=await api('/fabrication-display',{...save,expectedRevision:1,projectIds:[]},admin);assert.equal(none.status,200);assert.equal((await api('/fabrication-tv/data?token='+shared.body.token)).body.projects.length,0);
  }finally{await mf.dispose();}
+});
+test('short TV markup uses the shared player with only the short credential',()=>{
+ const {html,policy}=buildFabricationDisplayHtml('ABC123','a'.repeat(64));
+ assert.ok(html.includes('PANELSTOCK_FABRICATION_CREDENTIAL="abc123"'));
+ assert.ok(html.includes('https://web.panelstockhq.com/fabrication-display.js'));
+ assert.ok(html.includes('mountTV'));assert.ok(policy.includes("connect-src 'self'"));
+ assert.throws(()=>buildFabricationDisplayHtml('<script>','a'.repeat(64)));
 });
 test('the public TV transport uses the established handler and preserves credential denial',async()=>{
  const source=fs.readFileSync(new URL('../src/index.js',import.meta.url),'utf8').replace(/^import .*\n/gm,'').replace(/^export \{.*\} from .*\n/gm,'').replace('export default {','globalThis.worker={');
