@@ -1,0 +1,79 @@
+name: Deploy fabrication TV to staging
+on:
+  push:
+    branches: [codex/fabrication-tv-staging]
+    paths:
+      - 'worker/**'
+      - 'scripts/build-fabrication-staging.mjs'
+      - '.github/workflows/deploy-fabrication-staging.yml'
+permissions:
+  contents: read
+concurrency:
+  group: panelstock-staging
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: mobile
+      - uses: actions/checkout@v4
+        with:
+          repository: matthewlakerdis-dev/panelstock-desktop
+          ref: c7f9960f29aaeac3ad0fe62cf7c751f7d8d16843
+          path: desktop
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            mobile/worker/package-lock.json
+            desktop/package-lock.json
+      - name: Verify backend
+        working-directory: mobile/worker
+        run: npm ci && npm test
+      - name: Verify and build desktop
+        working-directory: desktop
+        run: npm ci && npm test && node scripts/build-production.cjs
+      - name: Build staging assets and enable Fabrication TV
+        run: node mobile/scripts/build-fabrication-staging.mjs desktop
+      - name: Deploy staging backend and website
+        working-directory: mobile/worker
+        run: npx wrangler deploy --config wrangler.workshop-staging.json
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Verify published display and access restrictions
+        run: |
+          python3 - <<'PYTHON'
+          import json, time
+          from pathlib import Path
+          from urllib.request import urlopen, Request
+          from urllib.error import HTTPError
+          base='https://panelstock-reports-staging.matthewlakerdis.workers.dev'
+          def fetch(path):
+              return urlopen(Request(base+path,headers={'Cache-Control':'no-cache','User-Agent':'PanelStock-staging-release-verifier/1.0'}),timeout=30)
+          def status(path):
+              try:
+                  return fetch(path).status
+              except HTTPError as error:
+                  return error.code
+          for attempt in range(12):
+              try:
+                  for asset in ['fabrication-display.js','fabrication-display.css','fabrication-tv.html']:
+                      assert fetch('/'+asset+'?release='+str(attempt)).read()==Path('mobile/dist-staging/'+asset).read_bytes(), asset
+                  index=fetch('/?page=fabrication-tv&release='+str(attempt)).read().decode()
+                  assert 'PANELSTOCK_FABRICATION_TV_ENABLED=true' in index and 'function FabricationTvPage' in index
+                  health=json.load(fetch('/fabrication-tv/health'))
+                  assert health['ok'] and health['enabled'] and health['staging']
+                  assert status('/fabrication-display')==401
+                  assert status('/fabrication-tv/data')==404
+                  break
+              except Exception:
+                  if attempt==11: raise
+                  time.sleep(5)
+          print('Verified staging assets, enabled display, authentication and private TV feed.')
+          PYTHON
+          echo 'Fabrication TV settings: https://panelstock-reports-staging.matthewlakerdis.workers.dev/?page=fabrication-tv' >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,70 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {createHash} from 'node:crypto';
+import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
+import {validateFabricationSettings,fabricationSnapshot,labourFigures,handleFabricationDisplay} from '../src/fabrication-display.js';
+
+const fields={scopeM2:100,labourBudget:24000,hourlyWage:45,cncHours:90,fabHours:180,cncDailyTarget:10,fabDailyTarget:8};
+const projects=[{id:'project-one',name:'Example project',active:true},{id:'project-two',name:'Other project',active:true},{id:'inactive',name:'Inactive project',active:false}];
+const initial={revision:0,slideSeconds:15,projectIds:[],budgets:{}};
+const settings={expectedRevision:0,slideSeconds:15,projectIds:['project-one'],budgets:{'project-one':fields}};
+test('display settings use existing project IDs, validate numbers, and reject conflicting saves',()=>{
+ const saved=validateFabricationSettings(settings,projects,initial);
+ assert.equal(saved.revision,1);assert.deepEqual(saved.projectIds,['project-one']);
+ for(const projectIds of [['unknown'],['inactive'],['project-one','project-one']])assert.throws(()=>validateFabricationSettings({...settings,projectIds},projects,initial));
+ for(const hourlyWage of [-1,Infinity,'45'])assert.throws(()=>validateFabricationSettings({...settings,budgets:{'project-one':{...fields,hourlyWage}}},projects,initial));
+ assert.throws(()=>validateFabricationSettings(settings,projects,saved),/changed/);
+ assert.throws(()=>validateFabricationSettings({...settings,slideSeconds:1},projects,initial));
+ assert.throws(()=>handleFabricationDisplay({env:{}},'/fabrication-display','GET',{}, {isAdmin:true}),/Not found/);
+});
+test('labour figures handle missing rates, decimals, and overspend without treating budget as a forecast',()=>{
+ assert.deepEqual(labourFigures(fields),{hours:270,estimatedWages:12150,balance:11850,budgetHours:533.33,remainingHours:263.33});
+ assert.equal(labourFigures({...fields,hourlyWage:0}).estimatedWages,null);
+ assert.equal(labourFigures({...fields,labourBudget:0}).balance,null);
+ assert.equal(labourFigures({...fields,labourBudget:10000}).balance,-2150);
+ assert.equal(labourFigures({...fields,labourBudget:10000}).remainingHours,0);
+ assert.equal(labourFigures({...fields,cncHours:1.25,fabHours:2.5,hourlyWage:45.55}).estimatedWages,170.81);
+});
+test('snapshot follows report area rules, deduplicates sheets and panels, and exposes only selected projects',()=>{
+ const at='2026-11-29T14:30:00Z',now=new Date('2026-11-30T01:00:00Z');
+ const a={id:'a',jobReference:'Example project',orderNumber:'001',sheetNumber:'1',sheetWidth:4000,sheetHeight:1500,status:'completed',completedAt:at,totalPanelArea:2},b={...a,id:'b',totalPanelArea:1.5};
+ const pending={...a,id:'pending',sheetNumber:'2',status:'pending'},other={...a,id:'other',jobReference:'Other project'};
+ const record={id:'a',kind:'panel',status:'approved',latest:{status:'approved',checkedAt:at,panelArea:{method:'manual',areaM2:1.8},notes:'PRIVATE QA NOTES',photo:'PRIVATE PHOTO'}};
+ const snapshot=fabricationSnapshot({projects,settings:{...initial,projectIds:['project-one'],budgets:{'project-one':fields}},panels:[a,a,b,pending,other],qaRecords:[record],areas:{},now});
+ assert.equal(snapshot.projects.length,1);
+ const m=snapshot.projects[0].metrics;
+ assert.equal(m.cncM2,3.5);assert.equal(m.cncTodayM2,3.5);assert.equal(m.fabricatedM2,1.8);assert.equal(m.fabricatedTodayM2,1.8);assert.equal(m.completedSheets,1);assert.equal(m.pendingSheets,1);
+ assert.doesNotMatch(JSON.stringify(snapshot),/PRIVATE|Other project/);
+ assert.equal(fabricationSnapshot({projects,settings:{...initial,projectIds:['inactive']},panels:[],qaRecords:[],areas:{},now}).projects.length,0);
+ const linked=fabricationSnapshot({projects:[{...projects[0],nexviaProjectPageId:60}],settings:{...initial,projectIds:['project-one'],budgets:{}},panels:[{...a,jobReference:'1000 - JOB001 - Example project'}],qaRecords:[],areas:{},directory:[{projectPageId:60,name:'1000 - JOB001 - Example project'}],now});
+ assert.equal(linked.projects[0].metrics.cncM2,2);
+});
+
+test('authenticated settings persist across reads and the public TV credential grants selected data only',async()=>{
+ const built=process.env.WORKER_BUNDLE||new URL('../dist/index.js',import.meta.url);
+ const mf=new Miniflare(convertV4MiniflareOptions({workers:[{name:'fabrication-display-test',modules:true,script:fs.readFileSync(built,'utf8'),compatibilityDate:'2026-08-21',compatibilityFlags:['nodejs_compat'],durableObjects:{INVENTORY:{className:'InventoryStore',useSQLite:true}},kvNamespaces:['LEGACY_KV'],bindings:{SITE_ID:'fabrication-display-test',MIGRATION_READY:'true',EMAIL_ENABLED:'false',FABRICATION_DISPLAY_ENABLED:'true'}}]}));
+ const hash=(pin,user)=>createHash('sha256').update(`${pin}:${user}:panelstock`).digest('hex');
+ try{
+  const kv=await mf.getKVNamespace('LEGACY_KV');await kv.put('users',JSON.stringify({admin:{isAdmin:true,pinHash:hash('123456','admin')},staff:{isAdmin:false,pinHash:hash('654321','staff')}}));
+  async function api(path,body,token){const r=await mf.dispatchFetch('http://localhost'+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})});return {status:r.status,body:await r.json()};}
+  const admin=(await api('/login',{username:'admin',pin:'123456'})).body.token,staff=(await api('/login',{username:'staff',pin:'654321'})).body.token;
+  assert.ok(admin);assert.ok(staff);
+  assert.equal((await api('/fabrication-display')).status,401);
+  assert.equal((await api('/fabrication-display',undefined,staff)).status,403);
+  const first=await api('/projects',{name:'Example project'},admin),second=await api('/projects',{name:'Other project'},admin);
+  assert.equal(first.status,201);assert.equal(second.status,201);
+  const id=first.body.project.id;
+  const save={expectedRevision:0,projectIds:[id],slideSeconds:10,budgets:{[id]:fields}};
+  const result=await api('/fabrication-display',save,admin);assert.equal(result.status,200,JSON.stringify(result));assert.equal(result.body.settings.revision,1);
+  assert.equal((await api('/fabrication-display',save,admin)).status,409);
+  assert.equal((await api('/fabrication-display/share',{},staff)).status,403);
+  const shared=await api('/fabrication-display/share',{},admin);assert.equal(shared.status,200);
+  const feed=await api('/fabrication-tv/data?token='+shared.body.token);assert.equal(feed.status,200);assert.equal(feed.body.projects.length,1);assert.equal(feed.body.projects[0].id,id);assert.equal(feed.body.projects[0].labour.estimatedWages,12150);
+  assert.equal((await api('/fabrication-tv/data?token=wrong')).status,404);
+  assert.equal((await api('/projects',undefined,shared.body.token)).status,401);
+  const reload=await api('/fabrication-display',undefined,admin);assert.equal(reload.body.settings.budgets[id].hourlyWage,45);
+  assert.equal((await api('/projects',undefined,admin)).body.projects.length,2);
+  const none=await api('/fabrication-display',{...save,expectedRevision:1,projectIds:[]},admin);assert.equal(none.status,200);assert.equal((await api('/fabrication-tv/data?token='+shared.body.token)).body.projects.length,0);
+ }finally{await mf.dispose();}
+});
