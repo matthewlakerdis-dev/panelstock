@@ -17646,7 +17646,7 @@ function compareCncOrders(a, b) {
   }
   function qaInspectionResetToken(item) {return item?.kind==="panel"?(item.qaReset?.id??null):null;}
   function qaRecutQueueStatus(item) {
-    return item?.kind==="panel"&&item.status==="replaced"&&item.qaResolved===false?"recut":item.status;
+    return item?.kind==="panel"&&item.status==="replaced"&&item.qaResolved===false?(item.replacementId?"recut":"awaiting"):item.status;
   }
   function qaRemadePanelProgress(item) {
     if(item.qaResolved===true)return "Replaced · QA approved";

@@ -75,7 +75,7 @@ test('mobile pending remade panels stay in Recut required until the linked repla
   {replacementStatus:'awaiting',qaBlocker:'Replacement needs QA'}
  ]){
   const original={...failed,status:'replaced',qaResolved:false,replacementId:'remade',replacementReference:'P2',...progress},replacement=progress.replacementStatus==='awaiting'?[{...failed,id:'remade',reference:'P2',status:'awaiting',latest:null}]:[],h=queueHarness([original,...replacement]);let tree=h.render();
-  for(const [label,count] of [['Recut required',1],['Approved',0]]){const card=nodes(tree).find(node=>node.tag==='button'&&node.children.some(child=>child?.tag==='span'&&text(child)===label));assert.equal(text(nodes(card).find(node=>node.tag==='strong')),String(count));}
+  for(const [label,count] of [['Recut required',1],['Awaiting QA',replacement.length],['Approved',0]]){const card=nodes(tree).find(node=>node.tag==='button'&&node.children.some(child=>child?.tag==='span'&&text(child)===label));assert.equal(text(nodes(card).find(node=>node.tag==='strong')),String(count));}
   tree=h.expand();assert.match(text(tree),new RegExp(progress.qaBlocker));assert.doesNotMatch(text(tree),/Replaced · QA approved/);
   const row=nodes(tree).find(node=>node.tag==='article'&&node.props.key===failed.id);assert.ok(row);assert.equal(button(row,'Open check'),undefined);assert.equal(!!button(row,'Check remade panel QA'),progress.replacementStatus==='awaiting');
   const badge=nodes(row).find(node=>node.tag==='span'&&node.props.className?.includes('rounded-full'));assert.ok(badge.props.className.includes('bg-red-100'));
@@ -92,4 +92,17 @@ test('mobile failed panel action opens the remade selector only for administrato
 
 test('mobile selector explains the same-reference rule when the failed panel has caps',async()=>{
  const h=harness({fetcher:()=>reply({...list(),requiresSameReference:true})});await h.mount();assert.match(text(h.render()),/This panel has caps. Choose a remade panel with the same panel reference/);
+});
+
+
+test('mobile legacy separate recuts without a linked replacement remain Awaiting QA',()=>{
+ const h=queueHarness([{...failed,status:'replaced',qaResolved:false,replacementId:null,replacementStatus:'resolved-separately',resolvedSeparatelyAt:'2026-11-29T01:00:00Z',qaBlocker:'Approved replacement required'}]);
+ let tree=h.render();
+ for(const [label,count] of [['Awaiting QA',1],['Recut required',0],['Approved',0]]){
+  const card=nodes(tree).find(node=>node.tag==='button'&&node.children.some(child=>child?.tag==='span'&&text(child)===label));assert.equal(text(nodes(card).find(node=>node.tag==='strong')),String(count));
+ }
+ assert.equal(nodes(tree).find(node=>node.tag==='article'),undefined);
+ nodes(tree).find(node=>node.tag==='button'&&node.props.key==='awaiting').props.onClick();tree=h.expand();
+ const row=nodes(tree).find(node=>node.tag==='article'&&node.props.key===failed.id);assert.ok(row);assert.match(text(row),/Approved replacement required/);assert.ok(button(row,'Mark as recut'));
+ const badge=nodes(row).find(node=>node.tag==='span'&&node.props.className?.includes('rounded-full'));assert.ok(badge.props.className.includes('bg-amber-100'));assert.doesNotMatch(text(row),/Replaced · QA approved/);
 });
