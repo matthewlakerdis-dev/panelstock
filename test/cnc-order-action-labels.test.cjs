@@ -19,19 +19,18 @@ test('the production JSX factory treats its third argument as a key and only ren
  assert.equal(wrong.key,'Reset QA');assert.equal(wrong.props.children,undefined);
  assert.equal(correct.props.children,'Reset QA');assert.equal(correct.key,null);
 });
-test('both admin CNC order actions render their visible labels and retain the full order callbacks',()=>{
+test('drawing reupload retains its visible label and full order callback while QA reset is absent',()=>{
  const calls=[],all=render([pending],[pending,completed],{onResetQa:value=>calls.push(['reset',value]),onReuploadDrawings:value=>calls.push(['reupload',value])});
  const reset=action(all,'Reset QA for order 001'),reupload=action(all,'Re-upload CNC drawings for order 001');
- assert.ok(reset);assert.ok(reupload);
- assert.deepEqual([reset.props.children,reupload.props.children],['Reset QA','Re-upload CNC drawings']);
- assert.notEqual(reset.key,'Reset QA');assert.notEqual(reupload.key,'Re-upload CNC drawings');
- assert.equal(reset.props.disabled,false);assert.notEqual(reupload.props.disabled,true);
- reset.props.onClick();reupload.props.onClick();assert.deepEqual(JSON.parse(JSON.stringify(calls)),[['reset',scope],['reupload',scope]]);
+ assert.equal(reset,undefined);assert.ok(reupload);
+ assert.equal(reupload.props.children,'Re-upload CNC drawings');assert.notEqual(reupload.key,'Re-upload CNC drawings');
+ assert.notEqual(reupload.props.disabled,true);reupload.props.onClick();
+ assert.deepEqual(JSON.parse(JSON.stringify(calls)),[['reupload',scope]]);
  assert.equal(all.find(node=>node.type==='sheets').props.allPanels.length,2);
 });
-test('pending-only orders keep readable labels while disabling QA reset and permitting drawing reupload',()=>{
- const all=render([pending],[pending],{onResetQa(){},onReuploadDrawings(){}}),reset=action(all,'Reset QA for order 001'),reupload=action(all,'Re-upload CNC drawings for order 001');
- assert.equal(reset.props.children,'Reset QA');assert.equal(reset.props.disabled,true);
+test('pending-only orders omit QA reset and permit drawing reupload',()=>{
+ const all=render([pending],[pending],{onResetQa(){},onReuploadDrawings(){}}),reupload=action(all,'Re-upload CNC drawings for order 001');
+ assert.equal(action(all,'Reset QA for order 001'),undefined);
  assert.equal(reupload.props.children,'Re-upload CNC drawings');assert.notEqual(reupload.props.disabled,true);
 });
 test('admin actions are absent when callbacks are not supplied and stay separately permission-gated',()=>{
