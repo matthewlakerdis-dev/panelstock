@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import partRowsModule from '../../cnc-part-rows.js';
 
 const app = fs.readFileSync(new URL('../../panelstock-app.modern.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const labelModule = fs.readFileSync(new URL('../../offcut-labels.js', import.meta.url), 'utf8');
@@ -25,6 +26,7 @@ const helpers = formatters + '\n' + [
   ['cncSheetKey', 0], ['cncPdfImportPlan', 0], ['cncReservedSheets', 2],
   ['offcutStockKey', 0], ['mergeOffcutStock', 0], ['cncWholeOffcutProposal', 0],
   ['cncOffcutError', 2], ['validateCncSchedule', 4],
+  ['cncPartRowsError', 2], ['CncPartsEditor', 2],
   ['printScheduledOffcutLabels', 4], ['addCncPanel', 4],
   ['addCncPanelsBulk', 4], ['completeCncSheet', 4], ['printLabel', 4]
 ].map(([name, indent]) => source(name, indent)).join('\n');
@@ -41,7 +43,7 @@ function runtime({ panels = [], variants = [{ ...stock }], offcuts = [], failPer
   let id = 0, sku = 0;
   const context = vm.createContext({
     module: { exports: {} }, cncPanels: panels, variants, offcuts, transactions: [], username: 'Coordinator', isAdmin: true,
-    PanelStock: { username: 'Coordinator' },
+    PanelStock: { username: 'Coordinator' }, PanelStockCncPartRows: partRowsModule,
     uid: () => 'id-' + (++id), genSku: () => 'OFFCUT-' + (++sku),
     fmtDim: (width, height) => width + ' × ' + height,
     localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
