@@ -11,7 +11,7 @@ function hooks(extra={}){
 }
 const target=fs.existsSync(path.join(__dirname,'../panelstock-app.modern.js'))?'panelstock-app.modern.js':'index.html';
 for(const relative of [target]){
- const text=fs.readFileSync(path.join(__dirname,'..',relative),'utf8'),normalizers=text.slice(text.indexOf('function normalizeCncInput('),text.indexOf('function compareCncOrders(')),formatters=(text.match(/  var (?:fmtDim|stockDimensions|fmtStockDim|fmtCncOffcutDim) = [^\n]+/g)||[]).join('\n');
+ const text=fs.readFileSync(path.join(__dirname,'..',relative),'utf8'),normalizers=fs.readFileSync(require.resolve('../cnc-part-rows.js'),'utf8')+'\n'+text.slice(text.indexOf('  function cncPartRowsError('),text.indexOf('  function CncBulkForm('))+text.slice(text.indexOf('function normalizeCncInput('),text.indexOf('function compareCncOrders(')),formatters=(text.match(/  var (?:fmtDim|stockDimensions|fmtStockDim|fmtCncOffcutDim) = [^\n]+/g)||[]).join('\n');
  const compile=(name,extra={},indent=2)=>vm.runInNewContext(formatters+'\n'+normalizers+'\n'+source(text,name,indent)+';'+name,extra);
  const legacyProposal={length:1200,width:480,source:'cnc-pdf',rectangle:{x:2520,y:0,width:480,height:1200}};
  const stock={id:'stock',sku:'SKU',qty:2,color:'White',material:'ALPOLIC',thickness:4,width:3000,height:1200};
