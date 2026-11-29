@@ -87,7 +87,9 @@ export function readPublicFabricationDisplay(store,token){
   if(!expected||typeof token!=='string')return null;
   const provided=token.trim();
   if(!equal(expected,provided)&&!(/^[a-f0-9]{6}$/i.test(provided)&&equal(expected.slice(0,6),provided.toLowerCase())))return null;
-  return snapshot(store);
+  const display=snapshot(store);
+  // Public TV credentials expose production only. Labour stays behind admin login.
+  return {...display,projects:display.projects.map(({budget,labour,...project})=>({...project,budget:{scopeM2:budget.scopeM2,cncDailyTarget:budget.cncDailyTarget,fabDailyTarget:budget.fabDailyTarget}}))};
 }
 
 export function handleFabricationDisplay(store,path,method,body,actor){

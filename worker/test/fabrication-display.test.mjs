@@ -87,12 +87,12 @@ test('authenticated settings persist across reads and the public TV credential g
   assert.equal((await mf.dispatchFetch('http://localhost/tv/fabrication/'+shared.body.code,{method:'POST'})).status,405);
   assert.equal((await api('/projects',undefined,shared.body.code)).status,401);
   const again=await api('/fabrication-display/share',{},admin);assert.equal(again.body.code,shared.body.code);
-  const feed=await api('/fabrication-tv/data?token='+shared.body.token);assert.equal(feed.status,200);assert.equal(feed.body.projects.length,1);assert.equal(feed.body.projects[0].id,id);assert.equal(feed.body.projects[0].labour.estimatedWages,12150);assert.equal(feed.body.projects[0].budget.fabHoursAllocated,320);
+  const feed=await api('/fabrication-tv/data?token='+shared.body.token);assert.equal(feed.status,200);assert.equal(feed.body.projects.length,1);assert.equal(feed.body.projects[0].id,id);assert.equal(Object.hasOwn(feed.body.projects[0],'labour'),false);assert.deepEqual(feed.body.projects[0].budget,{scopeM2:100,cncDailyTarget:10,fabDailyTarget:8});assert.doesNotMatch(JSON.stringify(feed.body),/labourBudget|hourlyWage|cncHours|fabHours|estimatedWages|remainingHours/);
   const crossOrigin=await mf.dispatchFetch('http://localhost/fabrication-tv/data?token='+shared.body.token,{headers:{Origin:'https://web.panelstockhq.com'}});assert.equal(crossOrigin.status,200);assert.equal(crossOrigin.headers.get('Access-Control-Allow-Origin'),'https://web.panelstockhq.com');assert.equal((await crossOrigin.json()).projects[0].id,id);
   assert.equal((await api('/fabrication-tv/data',{},shared.body.token)).status,405);
   assert.equal((await api('/fabrication-tv/data?token=wrong')).status,404);
   assert.equal((await api('/projects',undefined,shared.body.token)).status,401);
-  const reload=await api('/fabrication-display',undefined,admin);assert.equal(reload.body.settings.budgets[id].hourlyWage,45);assert.equal(reload.body.settings.budgets[id].fabHoursAllocated,320);
+  const reload=await api('/fabrication-display',undefined,admin);assert.equal(reload.body.settings.budgets[id].hourlyWage,45);assert.equal(reload.body.settings.budgets[id].fabHoursAllocated,320);assert.equal(reload.body.snapshot.projects[0].labour.estimatedWages,12150);
   assert.equal((await api('/projects',undefined,admin)).body.projects.length,2);
   const none=await api('/fabrication-display',{...save,expectedRevision:1,projectIds:[]},admin);assert.equal(none.status,200);assert.equal((await api('/fabrication-tv/data?token='+shared.body.token)).body.projects.length,0);
  }finally{await mf.dispose();}
