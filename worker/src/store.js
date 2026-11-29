@@ -161,7 +161,6 @@ function normalizeEmployeeProfile(value={}) {
 
 // A coordination object per inventory/site, shared by that site's mobile and desktop clients.
 export class InventoryStore extends DurableObject {
-  readPublicFabricationDisplay(token){return readPublicFabricationDisplay(this,token);}
   async stageCncOrderIdAnalysis(token,app,input) {
     try {
       const actor=await this.actor(token,app);
@@ -876,6 +875,13 @@ export class InventoryStore extends DurableObject {
   async handle(path,method,body,token,ip,app='',images='') {
     try {
       check(this.read('initialized',false),'Service awaiting controlled migration',503);
+      if(path==='/fabrication-tv/health'||path==='/fabrication-tv/data'){
+        check(method==='GET','Method not allowed',405);
+        check(this.env.FABRICATION_DISPLAY_ENABLED==='true','Not found',404);
+        if(path==='/fabrication-tv/health')return ok({ok:true,enabled:true,staging:this.env.SITE_ID!=='panelstock'});
+        const shared=readPublicFabricationDisplay(this,token);
+        return shared?ok(shared):ok({error:'Display link is unavailable'},404);
+      }
       if(path==='/order-share/import'&&method==='POST')return ok(await importSharedOrder(this,body,token,ip));
       if(['/login','/set-pin'].includes(path) && method==='POST') return await this.authenticate(path,body,ip,app);
       if(path==='/passcode-reset-request' && method==='POST') return await this.requestPasscodeReset(body,ip);
