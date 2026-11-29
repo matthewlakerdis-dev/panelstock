@@ -2,13 +2,13 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm');
 const html=fs.readFileSync(require.resolve('../panelstock-app.modern.js'),'utf8');
-const normalizers=html.slice(html.indexOf('function normalizeCncInput('),html.indexOf('function compareCncOrders('));
+const normalizers=fs.readFileSync(require.resolve('../cnc-part-rows.js'),'utf8')+'\n'+html.slice(html.indexOf('  function cncPartRowsError('),html.indexOf('  function CncBulkForm('))+html.slice(html.indexOf('function normalizeCncInput('),html.indexOf('function compareCncOrders('));
 function importPage(quantity=1){
   let saved,error,closed=false;
   const start=html.indexOf('    function review(){',html.indexOf('function CncPdfImport('));
   const submit=html.slice(start,html.indexOf('    return h(',start));
   vm.runInNewContext(normalizers+submit+';submit();',{
-    pages:[{page:1,orderNumber:'Order 07',jobReference:'QA Job',sheetNumber:'1',panelNumbers:'21, 22',quantity,stockItemType:'variant',stockItemId:'stock',stockSku:'QA',sheetWidth:4000,sheetHeight:1500,panelArea:4.2,offcutRows:[]}],
+    pages:[{page:1,orderNumber:'Order 07',jobReference:'QA Job',sheetNumber:'1',panelNumbers:'21, 22',draftKeys:['area-panel-21','area-panel-22'],quantity,stockItemType:'variant',stockItemId:'stock',stockSku:'QA',sheetWidth:4000,sheetHeight:1500,panelArea:4.2,offcutRows:[]}],
     project:{name:'QA Job',selected:true},cncPanels:[],busy:false,saving:{current:false},stickerState:{attached:false,ready:true,review:null},setError:value=>error=value,onSave:rows=>saved=JSON.parse(JSON.stringify(rows)),onClose:()=>closed=true
   });
   assert.equal(error,undefined);assert.equal(closed,true);return saved;

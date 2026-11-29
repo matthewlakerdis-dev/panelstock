@@ -9,7 +9,7 @@ for (const repo of ['panelstock-production']) {
  const normalize=html.slice(html.indexOf('function normalizeCncInput('),html.indexOf('function compareCncOrders('));
  const start=html.indexOf('  function prepareCncBulkRows(');
  const end=html.indexOf('  function CncTab(',start);
- const source=dimensionHelpers+'\n'+normalize+html.slice(start,end);
+ const source=fs.readFileSync(new URL('../../cnc-part-rows.js',import.meta.url),'utf8')+'\n'+dimensionHelpers+'\n'+normalize+html.slice(start,end);
  const prepare=vm.runInNewContext(source+';prepareCncBulkRows');
  const stock={stockItemType:'variant',stockItemId:'stock-1',stockSku:'SKU-1',sheetWidth:4000,sheetHeight:1500};
  test(repo+': bulk entry shares and normalizes order details without changing identifiers',()=>{
@@ -54,12 +54,12 @@ for (const repo of ['panelstock-production']) {
   const cncPanels=[{id:'cnc-1',status:'pending',stockItemType:'variant',stockItemId:'stock-1'}];
   const refresh=()=>{cursor=0;refCursor=0;tree=render({variants,offcuts:[],cncPanels,onSave:rows=>saves.push(rows),onClose:()=>closed++});nodes=flatten(tree);};
   const button=text=>nodes.find(n=>n.tag==='button'&&n.children===text);
-  refresh();assert.equal(nodes.find(n=>typeof n.tag==='function'&&n.onSelect).cncPanels,cncPanels);button('+ Add line').onClick();refresh();assert.equal(nodes.filter(n=>n.tag==='input'&&n.type!=='checkbox').length,7);
-  nodes.find(n=>n['aria-label']==='Remove line 2').onClick();refresh();assert.equal(nodes.filter(n=>n.tag==='input'&&n.type!=='checkbox').length,4);
+  refresh();assert.equal(nodes.find(n=>typeof n.tag==='function'&&n.onSelect).cncPanels,cncPanels);button('+ Add line').onClick();refresh();assert.equal(nodes.filter(n=>typeof n.tag==='function'&&n.tag.name==='CncPartsEditor').length,2);assert.equal(nodes.filter(n=>n['aria-label']?.startsWith('Sheet number line ')).length,2);
+  nodes.find(n=>n['aria-label']==='Remove line 2').onClick();refresh();assert.equal(nodes.filter(n=>typeof n.tag==='function'&&n.tag.name==='CncPartsEditor').length,1);assert.equal(nodes.filter(n=>n['aria-label']?.startsWith('Sheet number line ')).length,1);
   nodes.find(n=>n.tag==='input'&&n.placeholder==='e.g. 001234').onChange({target:{value:'Order 7'}});refresh();
   nodes.find(n=>n['aria-label']==='Sheet number line 1').onChange({target:{value:'1'}});refresh();
   tree.onSubmit({preventDefault(){}});refresh();assert.equal(saves.length,0);assert.ok(nodes.some(n=>n.role==='alert'));
-  nodes.find(n=>n['aria-label']==='Panel ID line 1').onChange({target:{value:'a1'}});refresh();
+  nodes.find(n=>typeof n.tag==='function'&&n.tag.name==='CncPartsEditor'&&n.label==='Parts on line 1').onChange('a1',{rows:[{key:'draft-a1',value:'a1'}],rowKeys:['draft-a1'],issues:[]});refresh();
   nodes.find(n=>n['aria-label']==='Total panel area line 1').onChange({target:{value:'4.2'}});refresh();
   tree.onSubmit({preventDefault(){}});assert.equal(saves.length,0);refresh();
   nodes.find(n=>typeof n.tag==='function'&&n.tag.name==='CncProjectPicker').onChange('Test');refresh();

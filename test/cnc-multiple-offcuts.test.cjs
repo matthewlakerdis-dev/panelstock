@@ -1,6 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const html=fs.readFileSync(path.join(__dirname,fs.existsSync(path.join(__dirname,'../panelstock-app.modern.js'))?'../panelstock-app.modern.js':'../index.html'),'utf8');
-const normalizers=(html.match(/  var (?:fmtDim|stockDimensions|fmtStockDim|fmtCncOffcutDim) = [^\n]+/g)||[]).join('\n')+'\n'+html.slice(html.indexOf('function normalizeCncInput('),html.indexOf('function compareCncOrders('));
+const normalizers=fs.readFileSync(require.resolve('../cnc-part-rows.js'),'utf8')+'\n'+html.slice(html.indexOf('  function cncPartRowsError('),html.indexOf('  function CncBulkForm('))+(html.match(/  var (?:fmtDim|stockDimensions|fmtStockDim|fmtCncOffcutDim) = [^\n]+/g)||[]).join('\n')+'\n'+html.slice(html.indexOf('function normalizeCncInput('),html.indexOf('function compareCncOrders('));
 function source(name,indent=2,endName){const a=html.indexOf(' '.repeat(indent)+'function '+name+'(');assert.ok(a>=0,name);const b=endName?html.indexOf(' '.repeat(indent)+'function '+endName+'(',a+10):html.indexOf('\n'+' '.repeat(indent)+'function ',a+10);return html.slice(a,b);}
 const nodes=value=>Array.isArray(value)?value.flatMap(nodes):value&&typeof value==='object'?[value,...nodes(value.children)]:[];
 function hooks(extra={}){

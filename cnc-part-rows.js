@@ -1,0 +1,126 @@
+(function(root){
+  'use strict';
+  let sequence=0;
+  const text=value=>String(value==null?'':value);
+  const normal=value=>text(value).trim().replace(/\s+/g,' ').toLocaleLowerCase('en-AU');
+  const sideNames={L:'Left',R:'Right',T:'Top',B:'Bottom'};
+  const nextKey=()=> 'draft:parts:'+Date.now().toString(36)+':'+(++sequence).toString(36);
+  // Keep invalid control characters visible until review instead of trimming them into a different ID.
+  const controls=/[\u0000-\u001f\u007f]/;
+  const split=value=>text(value).split(/[,\r\n]+/).map(value=>controls.test(value)?value.replace(/^ +| +$/g,''):value.trim()).filter(Boolean);
+  const serialize=rows=>rows.map(row=>typeof row==='string'?row:row.value).map(value=>text(value).trim()).filter(Boolean).join(', ');
+  function classify(value){
+    const reference=text(value).trim(),match=reference.match(/^(.+?)\s+EP-([LRBT])$/i);
+    if(match)return {kind:'cap',side:match[2].toUpperCase(),parentReference:match[1].trim(),label:sideNames[match[2].toUpperCase()]+' cap'};
+    if(/\s+EP-[^\s]*$/i.test(reference))return {kind:'invalid-cap',side:null,parentReference:'',label:'Check cap ID'};
+    return {kind:reference?'main':'empty',side:null,parentReference:'',label:reference?'Main panel':'Enter an ID'};
+  }
+  function reconcile(previous,value,rowKeys=[],createKey=nextKey){
+    const ids=split(value),incoming=ids.length?ids:[''],old=Array.isArray(previous)?previous:[],used=new Set(),chosen=new Map();
+    function choose(index,row){
+      if(row&&typeof row.key==='string'&&row.key&&!used.has(row.key)){used.add(row.key);chosen.set(index,row);return true;}return false;
+    }
+    incoming.forEach((id,index)=>{
+      const preferred=ids.length&&typeof rowKeys[index]==='string'&&rowKeys[index]?rowKeys[index]:null;
+      if(preferred&&!used.has(preferred)){const former=old.find(row=>row.key===preferred);choose(index,former||{key:preferred,expectedCap:classify(id).kind==='cap'});}
+    });
+    incoming.forEach((id,index)=>{if(!chosen.has(index))choose(index,old.find(row=>!used.has(row.key)&&text(row.value).trim()===id));});
+    incoming.forEach((id,index)=>{if(!chosen.has(index)&&old.length===incoming.length)choose(index,old[index]);});
+    return incoming.map((id,index)=>{
+      let row=chosen.get(index);
+      if(!row){let key=createKey();while(typeof key!=='string'||!key||used.has(key))key=createKey();used.add(key);row={key,expectedCap:classify(id).kind==='cap'};}
+      return {key:row.key,value:id,expectedCap:row.expectedCap===true||classify(id).kind==='cap'};
+    });
+  }
+  function partRows(value,rowKeys=[],createKey=nextKey){return reconcile([],value,rowKeys,createKey);}
+  function sameScope(panel,scope){
+    if(!scope)return true;
+    return normal(panel.jobReference??panel.project)===normal(scope.project??scope.jobReference)&&normal(panel.orderNumber)===normal(scope.orderNumber);
+  }
+  function parentMatches(reference,{contextPanels,scope,recordId}={}){
+    if(!Array.isArray(contextPanels))return {state:'unverified',count:0};
+    const candidates=contextPanels.filter(panel=>panel&&panel.id!==recordId&&sameScope(panel,scope)&&normal(panel.panelNumber??panel.reference)===normal(reference)&&classify(panel.panelNumber??panel.reference).kind==='main');
+    const counts=new Map();for(const panel of contextPanels)if(panel&&typeof panel.id==='string')counts.set(panel.id,(counts.get(panel.id)||0)+1);
+    const unique=candidates.length===1&&typeof candidates[0].id==='string'&&candidates[0].id.trim()!==''&&counts.get(candidates[0].id)===1;
+    return {state:unique?'unique':candidates.length?'ambiguous':'missing',count:candidates.length};
+  }
+  function inspect(valueOrRows,options={}){
+    const rows=Array.isArray(valueOrRows)?valueOrRows:split(valueOrRows).map(value=>({value,expectedCap:false}));
+    const maxParts=Number.isSafeInteger(options.maxParts)&&options.maxParts>0?options.maxParts:500,maxLength=Number.isSafeInteger(options.maxLength)&&options.maxLength>0?options.maxLength:200;
+    const issues=[],items=[],seen=new Map(),active=rows.filter(row=>text(typeof row==='string'?row:row.value).trim());
+    if(!rows.length&&options.required!==false)issues.push({code:'required',severity:'error',message:'Enter at least one full panel ID.'});
+    if(options.multiple===false&&active.length>1)issues.push({code:'single',severity:'error',message:'This saved record accepts one panel ID.'});
+    if(active.length>maxParts)issues.push({code:'count',severity:'error',message:'Use at most '+maxParts+' part IDs in this list.'});
+    rows.forEach((entry,index)=>{
+      const row=typeof entry==='string'?{value:entry}:entry,reference=text(row.value).trim(),part=classify(reference),rowIssues=[];
+      if(!reference&&options.required!==false)rowIssues.push({code:'blank',severity:'error',message:'Enter a full ID or remove this empty row.'});
+      if(/[,\r\n]/.test(text(row.value)))rowIssues.push({code:'separator',severity:'error',message:'Use one full ID per row. Paste a list to add several rows.'});
+      if(reference.length>maxLength||controls.test(text(row.value)))rowIssues.push({code:'invalid',severity:'error',message:'Enter an ID of 1 to '+maxLength+' characters without control characters.'});
+      if(reference){
+        const key=normal(reference);
+        if(seen.has(key))rowIssues.push({code:'duplicate',severity:'error',message:'This full ID is repeated in the list. Review both entries.'});else seen.set(key,index);
+        if(part.kind==='invalid-cap'||row.expectedCap===true&&part.kind!=='cap')rowIssues.push({code:'cap-suffix',severity:'error',message:'Keep the full cap ID, including EP-L, EP-R, EP-T or EP-B.'});
+      }
+      const parent=part.kind==='cap'?parentMatches(part.parentReference,{...options,recordId:options.recordId??row.key}):null;
+      if(parent?.state==='ambiguous')rowIssues.push({code:'parent-ambiguous',severity:'warning',message:'More than one main-panel record matches. Review its main link.'});
+      if(parent?.state==='missing')rowIssues.push({code:'parent-missing',severity:'warning',message:'The main-panel record is not in this order yet. Keep the full cap ID for review.'});
+      for(const issue of rowIssues)issues.push({...issue,index,key:row.key});
+      items.push({...part,reference,key:row.key,index,parent,issues:rowIssues});
+    });
+    if(Number.isSafeInteger(options.maxCombinedLength)&&serialize(rows).length>options.maxCombinedLength)issues.push({code:'combined-length',severity:'error',message:'These IDs exceed the saved record limit of '+options.maxCombinedLength+' characters. Review the existing record without splitting its history.'});
+    return {items,issues,errors:issues.filter(issue=>issue.severity==='error'),warnings:issues.filter(issue=>issue.severity==='warning'),valid:issues.every(issue=>issue.severity!=='error')};
+  }
+  function Editor({React,value='',onChange,rowKeys=[],disabled=false,label='Parts',multiple=true,maxParts=500,maxLength=200,maxCombinedLength,contextPanels,scope,recordId,resetKey,onIssuesChange,inputClassName}){
+    const h=React.createElement,identity=text(resetKey??recordId),options={multiple,maxParts,maxLength,maxCombinedLength,contextPanels,scope,recordId};
+    const [rows,setRows]=React.useState(()=>partRows(value,rowKeys)),[bulk,setBulk]=React.useState(''),[entryError,setEntryError]=React.useState('');
+    const rowsRef=React.useRef(rows),identityRef=React.useRef(identity),emitted=React.useRef(null),issuesCallback=React.useRef(onIssuesChange);
+    const lastStaged=React.useRef({csv:text(value),rowKeys:rows.filter(row=>text(row.value).trim()).map(row=>row.key)});
+    rowsRef.current=rows;issuesCallback.current=onIssuesChange;
+    const external=JSON.stringify([text(value),Array.isArray(rowKeys)?rowKeys:[]]),analysis=inspect(rows,options),issueKey=JSON.stringify(analysis.issues);
+    React.useEffect(()=>{
+      if(identityRef.current!==identity){identityRef.current=identity;emitted.current=null;const next=partRows(value,rowKeys);lastStaged.current={csv:text(value),rowKeys:next.filter(row=>text(row.value).trim()).map(row=>row.key)};setRows(next);setBulk('');setEntryError('');return;}
+      if(emitted.current===external)return;
+      const next=reconcile(rowsRef.current,value,rowKeys);lastStaged.current={csv:text(value),rowKeys:next.filter(row=>text(row.value).trim()).map(row=>row.key)};setRows(next);
+    },[external,identity]);
+    React.useEffect(()=>{if(typeof issuesCallback.current==='function')issuesCallback.current(analysis.issues);},[issueKey]);
+    const inputClass=inputClassName||'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800';
+    function publish(next){
+      if(disabled)return;
+      const staged=next.filter(row=>text(row.value).trim()),state=inspect(next,options),structural=state.issues.some(issue=>issue.code==='separator');
+      const csv=structural?lastStaged.current.csv:serialize(next),keys=structural?lastStaged.current.rowKeys:staged.map(row=>row.key);
+      if(!structural)lastStaged.current={csv,rowKeys:keys};
+      rowsRef.current=next;emitted.current=JSON.stringify([csv,keys]);setRows(next);setEntryError('');
+      if(typeof onChange==='function')onChange(csv,{rowKeys:keys,rows:next.map(row=>({...row})),issues:state.issues,valid:state.valid,recordId:recordId??null});
+    }
+    function edit(key,nextValue){publish(rowsRef.current.map(row=>row.key===key?{...row,value:nextValue,expectedCap:row.expectedCap||classify(nextValue).kind==='cap'}:row));}
+    function remove(key){const next=rowsRef.current.filter(row=>row.key!==key);publish(next.length?next:[{key:nextKey(),value:'',expectedCap:false}]);}
+    function add(){if(disabled)return;if(rowsRef.current.length>=maxParts){setEntryError('Use at most '+maxParts+' ID rows.');return;}publish([...rowsRef.current,{key:nextKey(),value:'',expectedCap:false}]);}
+    function pasteValues(input,replaceKey){
+      const ids=split(input);if(!ids.length){setEntryError('Enter at least one part ID.');return;}
+      if(!multiple&&ids.length>1){setEntryError('Paste one full panel ID for this record.');return;}
+      const current=rowsRef.current,next=current.slice(),position=replaceKey?current.findIndex(row=>row.key===replaceKey):-1;
+      const existing=position>=0?current[position]:null,newRows=ids.map((id,index)=>({key:index===0&&existing?existing.key:nextKey(),value:id,expectedCap:index===0&&existing?.expectedCap||classify(id).kind==='cap'}));
+      if(position>=0)next.splice(position,1,...newRows);else{
+        const blank=next.length===1&&!text(next[0].value).trim();if(blank)next.splice(0,1,{...newRows[0],key:next[0].key},...newRows.slice(1));else next.push(...newRows);
+      }
+      if(next.length>maxParts){setEntryError('Use at most '+maxParts+' ID rows.');return;}publish(next);setBulk('');
+    }
+    function pasted(event,key){const input=event.clipboardData?.getData('text/plain')||'';if(/[,\r\n]/.test(input)||controls.test(input)||input.length>maxLength){event.preventDefault();pasteValues(input,key);}}
+    const staged=rows.filter(row=>text(row.value).trim()),capCount=analysis.items.filter(item=>item.kind==='cap').length;
+    return h('section',{'aria-label':label+' editor',className:'space-y-3'},
+      h('div',{className:'flex flex-wrap items-center justify-between gap-2'},h('h3',{className:'text-sm font-semibold text-slate-800'},label),h('span',{className:'text-xs text-slate-500'},staged.length+' ID'+(staged.length===1?'':'s')+(capCount?' · '+capCount+' cap'+(capCount===1?'':'s'):''))),
+      recordId&&staged.length>1&&h('p',{className:'text-xs text-slate-500'},'These IDs share the same cutting and QA history.'),
+      rows.map((row,index)=>{const item=analysis.items[index];return h('div',{key:row.key,className:'rounded-lg border border-slate-200 bg-white p-3'},
+        h('div',{className:'flex flex-wrap items-center justify-between gap-2'},h('label',{className:'min-w-0 flex-1 text-xs font-semibold text-slate-600'},'Part ID '+(index+1),h('input',{type:'text',value:row.value,disabled,autoComplete:'off',className:inputClass+' mt-1','aria-label':label+' ID '+(index+1),'aria-invalid':item.issues.some(issue=>issue.severity==='error')?'true':'false',placeholder:'Full panel ID',onChange:event=>edit(row.key,event.target.value),onPaste:event=>pasted(event,row.key)})),(multiple||rows.length>1)&&h('button',{type:'button',disabled,onClick:()=>remove(row.key),'aria-label':'Remove '+label+' ID '+(index+1),className:'rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-600 disabled:opacity-50'},'Remove ID')),
+        h('div',{className:'mt-2 flex flex-wrap items-center gap-2'},h('span',{className:'rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700'},item.label),item.kind==='cap'&&h('span',{className:'text-xs text-slate-500'},'Main ID: '+item.parentReference),item.parent?.state==='unique'&&h('span',{className:'text-xs text-slate-500'},'1 matching main panel')),
+        item.issues.map((issue,i)=>h('p',{key:issue.code+':'+i,role:issue.severity==='error'?'alert':'status',className:issue.severity==='error'?'mt-1 text-xs text-red-700':'mt-1 text-xs text-amber-900'},issue.message))
+      );}),
+      multiple&&h('div',{className:'flex flex-wrap items-center gap-2'},h('button',{type:'button',disabled,onClick:add,className:'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-cyan-800 disabled:opacity-50'},'+ Add part'),h('span',{className:'text-xs text-slate-500'},'Paste a list into any ID field.')),
+      multiple&&h('details',null,h('summary',{className:'text-sm font-semibold text-cyan-800'},'Paste several IDs'),h('div',{className:'mt-2 space-y-2'},h('label',{className:'block text-xs font-semibold text-slate-600'},'IDs separated by commas or lines',h('textarea',{value:bulk,disabled,rows:3,className:inputClass+' mt-1','aria-label':'Paste '+label,onChange:event=>setBulk(event.target.value)})),h('button',{type:'button',disabled,onClick:()=>pasteValues(bulk),className:'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-cyan-800 disabled:opacity-50'},'Add pasted IDs'))),
+      entryError&&h('p',{role:'alert',className:'text-sm text-red-700'},entryError),
+      analysis.issues.filter(issue=>issue.index===undefined).map((issue,index)=>h('p',{key:issue.code+':'+index,role:'alert',className:'text-sm text-red-700'},issue.message))
+    );
+  }
+  const api={split,serialize,classify,reconcile,partRows,parentMatches,inspect,Editor};
+  if(typeof module==='object'&&module.exports)module.exports=api;else root.PanelStockCncPartRows=api;
+})(typeof window==='object'?window:globalThis);
