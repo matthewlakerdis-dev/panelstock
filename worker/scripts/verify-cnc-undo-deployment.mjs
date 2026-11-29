@@ -26,6 +26,8 @@ for(let attempt=0;attempt<12;attempt++){
  if(Object.values(capabilities).every(Boolean))break;
  if(attempt<11)await new Promise(resolve=>setTimeout(resolve,2000));
 }
+assert.ok(source.includes('fabHoursAllocated'),'Production Worker is missing saved fabrication hours allocation');
+console.log('Verified fabrication hours allocation is present in the deployed Worker.');
 assert.ok(source.includes('timeChange')&&source.includes('The changed time must be on a 30-minute increment')&&source.includes('This booking changed. Refresh the schedule before resizing it'),'Production Worker is missing the protected schedule entry time-save route');
 assert.ok(source.includes('moveChange')&&source.includes('Moving a booking must preserve its duration')&&source.includes('order-production-plan-date-rescheduled'),'Production Worker is missing protected drag movement and linked plan date synchronization');
 console.log('Production Worker schedule resize, move and linked plan date validation verified.');

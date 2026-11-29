@@ -6,7 +6,7 @@ import {readPanelAreas} from './qa-panel-area.js';
 
 const KEY='fabrication-display';
 const TOKEN_KEY='fabrication-display-token';
-const limits={scopeM2:10000000,labourBudget:100000000,hourlyWage:10000,cncHours:1000000,fabHours:1000000,cncDailyTarget:1000000,fabDailyTarget:1000000};
+const limits={scopeM2:10000000,labourBudget:100000000,hourlyWage:10000,cncHours:1000000,fabHours:1000000,fabHoursAllocated:1000000,cncDailyTarget:1000000,fabDailyTarget:1000000};
 const blank=()=>Object.fromEntries(Object.keys(limits).map(key=>[key,0]));
 const round=value=>Math.round(value*100)/100;
 const projectKey=value=>String(value||'').trim().replace(/\s+/g,' ').toLocaleLowerCase('en-AU');
@@ -30,7 +30,7 @@ export function validateFabricationSettings(input,projects,current){
     check(byId.has(id)&&values&&typeof values==='object'&&!Array.isArray(values),'Choose an existing project for each budget',422);
     const budget=blank();
     for(const [field,max] of Object.entries(limits)){
-      const value=values[field]??0;
+      const value=values[field]??(field==='fabHoursAllocated'?current.budgets[id]?.fabHoursAllocated??0:0);
       check(typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<=max,`Invalid ${field}: enter a non-negative number`,422);
       budget[field]=round(value);
     }
