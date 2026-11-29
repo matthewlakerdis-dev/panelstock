@@ -53,7 +53,7 @@ export function splitPanelDispatch(load,body,actor,panels,now=new Date().toISOSt
  const actual=(load.items||[]).filter(item=>!item.replaced),selected=new Set(body.panelIds);
  check(body.panelIds.every(id=>typeof id==='string'&&actual.some(item=>item.id===id)),'Select panels from this load only');
  // Failed originals travel as audit dependencies of their approved recuts.
- for(const item of load.items||[])if(item.replaced&&selected.has(item.replacementId))selected.add(item.id);
+ for(const item of load.items||[])if(item.replaced&&selected.has(item.terminalReplacementId||item.replacementId))selected.add(item.id);
  const sentIds=load.panelIds.filter(id=>selected.has(id)),remainingIds=load.panelIds.filter(id=>!selected.has(id));
  const clean=value=>{for(const field of ['items','routing','fabricationComplete','qaComplete','ready','readyForSite','finalQaRequired'])delete value[field];return value;};
  const sent=clean({...full,panelIds:sentIds,productionSignature:signature(panels.filter(panel=>selected.has(panel.id)))});

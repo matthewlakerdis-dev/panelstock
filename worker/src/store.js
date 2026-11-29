@@ -1,3 +1,4 @@
+import {qaRecutCandidates,selectQaRecutReplacement} from './qa-recut-selection.js';
 import {handleFabricationDisplay,readPublicFabricationDisplay} from './fabrication-display.js';
 import {attestQaAssemblyPanels,qaAssemblyRelation,assemblyCheckPlan,mainQaAssembly,isQaComponent,preserveQaAssemblyIdLinks,qaPanelsById,mainAssemblyCoverage} from './qa-assemblies.js';
 import {qaAssemblyLink} from './qa-assembly-links.js';
@@ -376,7 +377,7 @@ export class InventoryStore extends DurableObject {
     this.ctx.storage.transactionSync(()=>{this.write('qa-settings',settings);this.audit(actor.username,'qa-settings',{...settings,enabledFrom:undefined});});
     return ok({ok:true,settings,availableChecklists:{panel:panelChecks,metalwork:metalworkChecks,gate:gateChecks}});
   }
-  qaPanelItem(panel,record,resolution={},savedArea=readPanelAreaWithSticker(this,panel)){const area=panelAreaFields(panel,record,savedArea);return {...area,id:panel.id,kind:'panel',project:cleanText(panel.jobReference,120),orderNumber:cleanText(panel.orderNumber,100),sheetNumber:cleanText(panel.sheetNumber,100),reference:cleanText(panel.panelNumber,120),quantity:1,material:cleanText(panel.material||panel.stockMaterial,120),colour:cleanText(panel.color||panel.colour||panel.stockColor,120),thickness:Number(panel.thickness||panel.stockThickness)||0,width:area.panelArea?.method==='dimensions'?area.panelArea.widthMm:Number(panel.panelWidth)||0,height:area.panelArea?.method==='dimensions'?area.panelArea.lengthMm:Number(panel.panelHeight)||0,cutBy:cleanText(panel.completedBy,100)||'Unknown',cutAt:panel.completedAt||null,isRemake:panel.isRemake===true,remakeReason:cleanText(panel.remakeReason,500),status:resolution.qaStatus||record?.status||'awaiting',latest:record?.latest||null,history:record?.history||[],photoAdditions:record?.photoAdditions||[],qaExemptionHistory:record?.qaExemptionHistory||[],qaReset:record?.qaReset||null,qaResetHistory:record?.qaResetHistory||[],sticker:panel.sticker||null,remakeOf:record?.remakeOf||null,replacementId:record?.replacementId||null,replacementStatus:record?.replacementStatus||null,resolvedSeparatelyAt:record?.resolvedSeparatelyAt||null,resolvedSeparatelyBy:record?.resolvedSeparatelyBy||null,resolvedSeparatelyReason:record?.resolvedSeparatelyReason||'',...resolution};}
+  qaPanelItem(panel,record,resolution={},savedArea=readPanelAreaWithSticker(this,panel)){const area=panelAreaFields(panel,record,savedArea);return {...area,id:panel.id,kind:'panel',project:cleanText(panel.jobReference,120),orderNumber:cleanText(panel.orderNumber,100),sheetNumber:cleanText(panel.sheetNumber,100),reference:cleanText(panel.panelNumber,120),quantity:1,material:cleanText(panel.material||panel.stockMaterial,120),colour:cleanText(panel.color||panel.colour||panel.stockColor,120),thickness:Number(panel.thickness||panel.stockThickness)||0,width:area.panelArea?.method==='dimensions'?area.panelArea.widthMm:Number(panel.panelWidth)||0,height:area.panelArea?.method==='dimensions'?area.panelArea.lengthMm:Number(panel.panelHeight)||0,cutBy:cleanText(panel.completedBy,100)||'Unknown',cutAt:panel.completedAt||null,isRemake:panel.isRemake===true,remakeReason:cleanText(panel.remakeReason,500),status:resolution.qaStatus||record?.status||'awaiting',latest:record?.latest||null,history:record?.history||[],photoAdditions:record?.photoAdditions||[],qaExemptionHistory:record?.qaExemptionHistory||[],qaReset:record?.qaReset||null,qaResetHistory:record?.qaResetHistory||[],sticker:panel.sticker||null,remakeOf:record?.remakeOf||null,replacementId:record?.replacementId||null,replacementStatus:record?.replacementStatus||null,replacementSelectedAt:record?.replacementSelectedAt||null,replacementSelectedBy:record?.replacementSelectedBy||null,replacementSelectionReason:record?.replacementSelectionReason||'',replacementSelectionHistory:record?.replacementSelectionHistory||[],resolvedSeparatelyAt:record?.resolvedSeparatelyAt||null,resolvedSeparatelyBy:record?.resolvedSeparatelyBy||null,resolvedSeparatelyReason:record?.resolvedSeparatelyReason||'',...resolution};}
   qaItemsFor(actor,{migrate=true}={}){
     this.requireTask(actor,'factory.qa');
     const settings=this.qaSettings(),storedRecords=this.read('qa-checks',[]),migration=migrateQaRecords(storedRecords),records=migration.records,migrationCount=migration.count,
@@ -446,6 +447,7 @@ export class InventoryStore extends DurableObject {
     return ok({ok:true,deletedId:id,...this.qaItemsFor(actor,{migrate:false})});
   }
   resolveQaRecut(body,actor){
+    if(Object.hasOwn(body,'selectionToken'))return ok(selectQaRecutReplacement(this,body,actor));
     check(actor.isAdmin,'Admin access required',403);
     const id=cleanText(body.id,100),reason=cleanText(body.reason,500),linking=Object.hasOwn(body,'replacementId');
     check(id&&reason,'Recut item and resolution reason are required');
@@ -542,6 +544,16 @@ export class InventoryStore extends DurableObject {
       if(candidate){record.remakeOf=candidate.record.id;const originalIndex=records.findIndex(value=>value.id===candidate.record.id);records[originalIndex]={...candidate.record,...(!failed?{status:'replaced'}:{}),replacementId:id,replacementStatus:status,replacedAt:!failed?now:null};}
     }
     if(record.remakeOf){const originalIndex=records.findIndex(value=>value.id===record.remakeOf);if(originalIndex>=0)records[originalIndex]={...records[originalIndex],...(!failed?{status:'replaced'}:{status:'recut'}),replacementId:id,replacementStatus:status,replacedAt:!failed?now:null};}
+    if(!failed&&record.remakeOf){
+      const visited=new Set([id]);let child=record;
+      while(child.remakeOf&&!visited.has(child.remakeOf)){
+        visited.add(child.remakeOf);
+        const parentIndex=records.findIndex(value=>value.kind==='panel'&&value.id===child.remakeOf&&value.replacementId===child.id);
+        if(parentIndex<0)break;
+        records[parentIndex]={...records[parentIndex],status:'replaced',replacementStatus:child.status,replacedAt:now};
+        child=records[parentIndex];
+      }
+    }
     const storedRecord=guard?await externalizeQaValue(this,record):record;if(guard)assertQaWriteGuard(this,guard,actor);
     if(kind==='panel'){const currentPanels=this.read('app:cncPanels',[]),currentRecords=this.read('qa-checks',[]),current=currentPanels.find(value=>value.id===id);check(current&&(mainQaAssembly(current,currentPanels,currentRecords)?.signature||null)===(assemblyPlan?.signature||null),'This panel’s components changed while saving QA. Refresh and inspect the full panel again.',409);}
     const readyBefore=readyOrderIds(this);
@@ -1056,6 +1068,10 @@ export class InventoryStore extends DurableObject {
       if(path==='/qa/photos' && method==='POST') return await this.addQaInspectionPhotos(body,actor);
       if(path==='/qa/panels/assembly-link' && method==='POST') return ok(qaAssemblyLink(this,body,actor));
       if(path==='/qa/check' && method==='POST') return await this.submitQaCheck(body,actor);
+      if(path.startsWith('/qa/recut/candidates/')&&method==='GET'){
+        let id;try{id=decodeURIComponent(path.slice('/qa/recut/candidates/'.length));}catch{}
+        return ok(qaRecutCandidates(this,id,actor));
+      }
       if(path==='/qa/recut/resolve' && method==='POST') return this.resolveQaRecut(body,actor);
       if(path==='/qa/metalwork' && method==='POST') return this.createQaMetalwork(body,actor);
       if(path==='/qa/metalwork/delete' && method==='POST') return this.deleteQaMetalwork(body,actor);
