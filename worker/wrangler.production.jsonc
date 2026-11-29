@@ -11,6 +11,7 @@
   "vars": {
     "SITE_ID": "panelstock",
     "GATE_COMPONENTS_ENABLED": "true",
+    "FABRICATION_DISPLAY_ENABLED": "true",
     "QA_MEDIA_ENABLED": "true",
     "SAFETY_MEDIA_ENABLED": "true",
     "RELIABILITY_DIAGNOSTICS": "true",
