@@ -1,0 +1,16 @@
+import fs from 'node:fs';
+import {execFileSync} from 'node:child_process';
+const root=new URL('../',import.meta.url);
+execFileSync(process.execPath,[new URL('build-gate-staging.mjs',import.meta.url).pathname,process.argv[2]||'../desktop'],{stdio:'inherit'});
+const index=new URL('dist-staging/index.html',root);
+let html=fs.readFileSync(index,'utf8');
+if(!html.includes('function FabricationTvPage'))throw Error('Desktop source must include Fabrication TV');
+html=html.replace('<head>','<head><script>globalThis.PANELSTOCK_FABRICATION_TV_ENABLED=true;</script>');
+fs.writeFileSync(index,html);
+for(const file of ['fabrication-tv.html','fabrication-display.js','fabrication-display.css'])if(!fs.existsSync(new URL('dist-staging/'+file,root)))throw Error('Missing display asset '+file);
+const path=new URL('worker/wrangler.workshop-staging.json',root),config=JSON.parse(fs.readFileSync(path));
+if(config.name!=='panelstock-reports-staging'||config.vars.SITE_ID!=='panelstock-staging-review')throw Error('Fabrication TV must deploy to staging');
+config.vars.FABRICATION_DISPLAY_ENABLED='true';
+config.assets.run_worker_first.push('/fabrication-display','/fabrication-display/*','/fabrication-tv/data','/fabrication-tv/health');
+fs.writeFileSync(path,JSON.stringify(config,null,2));
+console.log('Fabrication TV enabled for staging with the existing Projects directory.');

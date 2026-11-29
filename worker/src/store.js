@@ -1,3 +1,4 @@
+import {handleFabricationDisplay,readPublicFabricationDisplay} from './fabrication-display.js';
 import {attestQaAssemblyPanels,qaAssemblyRelation,assemblyCheckPlan,mainQaAssembly,isQaComponent,preserveQaAssemblyIdLinks,qaPanelsById,mainAssemblyCoverage} from './qa-assemblies.js';
 import {qaAssemblyLink} from './qa-assembly-links.js';
 import {prepareCncStickerMutation,cncStickerContext} from './cnc-sticker-review.js';
@@ -160,6 +161,7 @@ function normalizeEmployeeProfile(value={}) {
 
 // A coordination object per inventory/site, shared by that site's mobile and desktop clients.
 export class InventoryStore extends DurableObject {
+  readPublicFabricationDisplay(token){return readPublicFabricationDisplay(this,token);}
   async stageCncOrderIdAnalysis(token,app,input) {
     try {
       const actor=await this.actor(token,app);
@@ -905,6 +907,7 @@ export class InventoryStore extends DurableObject {
       if(path==='/toolbox/session-ticket'&&method==='POST')return ok({ok:true,...await createToolboxTicket(this,actor,body.app)});
       if(path.startsWith('/toolbox/')){const result=await handleToolbox(this,path,method,body,actor);if(method==='POST'&&(result.body.record?.status==='Completed'||path==='/toolbox/email-settings'||path==='/toolbox/email-retry'))this.ctx.waitUntil(this.processToolboxEmailQueue().catch(()=>{}));return result;}
       // Everything below this point uses freshly read roles, never browser-supplied usernames.
+      if(path==='/fabrication-display'||path.startsWith('/fabrication-display/'))return ok(handleFabricationDisplay(this,path,method,body,actor));
       if(path==='/purchase-requests'||path.startsWith('/purchase-requests/'))return await handlePurchaseRequests(this,path,method,body,actor);
       if(path==='/cad/projects'||path.startsWith('/cad/projects/'))return handleCadProjects(this,path,method,body,actor);
       if(path==='/gate-components'||path.startsWith('/gate-components/')){const result=handleGateComponents(this,path,method,body,actor);return ok(result,result.ok?200:409);}
