@@ -6,18 +6,30 @@ import {createHash} from 'node:crypto';
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
 import {validateFabricationSettings,fabricationSnapshot,labourFigures,handleFabricationDisplay} from '../src/fabrication-display.js';
 
-const fields={scopeM2:100,labourBudget:24000,hourlyWage:45,cncHours:90,fabHours:180,cncDailyTarget:10,fabDailyTarget:8};
+const fields={scopeM2:100,labourBudget:24000,hourlyWage:45,cncHours:90,fabHours:180,fabHoursAllocated:320,cncDailyTarget:10,fabDailyTarget:8};
 const projects=[{id:'project-one',name:'Example project',active:true},{id:'project-two',name:'Other project',active:true},{id:'inactive',name:'Inactive project',active:false}];
 const initial={revision:0,slideSeconds:15,projectIds:[],budgets:{}};
 const settings={expectedRevision:0,slideSeconds:15,projectIds:['project-one'],budgets:{'project-one':fields}};
 test('display settings use existing project IDs, validate numbers, and reject conflicting saves',()=>{
  const saved=validateFabricationSettings(settings,projects,initial);
- assert.equal(saved.revision,1);assert.deepEqual(saved.projectIds,['project-one']);
+ assert.equal(saved.revision,1);assert.equal(saved.budgets['project-one'].fabHoursAllocated,320);assert.deepEqual(saved.projectIds,['project-one']);
  for(const projectIds of [['unknown'],['inactive'],['project-one','project-one']])assert.throws(()=>validateFabricationSettings({...settings,projectIds},projects,initial));
  for(const hourlyWage of [-1,Infinity,'45'])assert.throws(()=>validateFabricationSettings({...settings,budgets:{'project-one':{...fields,hourlyWage}}},projects,initial));
  assert.throws(()=>validateFabricationSettings(settings,projects,saved),/changed/);
  assert.throws(()=>validateFabricationSettings({...settings,slideSeconds:1},projects,initial));
  assert.throws(()=>handleFabricationDisplay({env:{}},'/fabrication-display','GET',{}, {isAdmin:true}),/Not found/);
+});
+test('fabrication allocation validates, rounds and survives saves from older clients',()=>{
+ const saved=validateFabricationSettings({...settings,budgets:{'project-one':{...fields,fabHoursAllocated:320.125}}},projects,initial);
+ assert.equal(saved.budgets['project-one'].fabHoursAllocated,320.13);
+ for(const fabHoursAllocated of [-1,Infinity,'320',1000001])assert.throws(()=>validateFabricationSettings({...settings,budgets:{'project-one':{...fields,fabHoursAllocated}}},projects,initial));
+ const legacy={...fields};delete legacy.fabHoursAllocated;
+ const update=validateFabricationSettings({...settings,expectedRevision:1,budgets:{'project-one':legacy}},projects,saved);
+ assert.equal(update.budgets['project-one'].fabHoursAllocated,320.13);
+ const cleared=validateFabricationSettings({...settings,expectedRevision:1,budgets:{'project-one':{...fields,fabHoursAllocated:0}}},projects,saved);
+ assert.equal(cleared.budgets['project-one'].fabHoursAllocated,0);
+ const fresh=validateFabricationSettings({...settings,budgets:{'project-one':legacy}},projects,initial);
+ assert.equal(fresh.budgets['project-one'].fabHoursAllocated,0);
 });
 test('labour figures handle missing rates, decimals, and overspend without treating budget as a forecast',()=>{
  assert.deepEqual(labourFigures(fields),{hours:270,estimatedWages:12150,balance:11850,budgetHours:533.33,remainingHours:263.33});
@@ -62,12 +74,12 @@ test('authenticated settings persist across reads and the public TV credential g
   assert.equal((await api('/fabrication-display',save,admin)).status,409);
   assert.equal((await api('/fabrication-display/share',{},staff)).status,403);
   const shared=await api('/fabrication-display/share',{},admin);assert.equal(shared.status,200);
-  const feed=await api('/fabrication-tv/data?token='+shared.body.token);assert.equal(feed.status,200);assert.equal(feed.body.projects.length,1);assert.equal(feed.body.projects[0].id,id);assert.equal(feed.body.projects[0].labour.estimatedWages,12150);
+  const feed=await api('/fabrication-tv/data?token='+shared.body.token);assert.equal(feed.status,200);assert.equal(feed.body.projects.length,1);assert.equal(feed.body.projects[0].id,id);assert.equal(feed.body.projects[0].labour.estimatedWages,12150);assert.equal(feed.body.projects[0].budget.fabHoursAllocated,320);
   const crossOrigin=await mf.dispatchFetch('http://localhost/fabrication-tv/data?token='+shared.body.token,{headers:{Origin:'https://web.panelstockhq.com'}});assert.equal(crossOrigin.status,200);assert.equal(crossOrigin.headers.get('Access-Control-Allow-Origin'),'https://web.panelstockhq.com');assert.equal((await crossOrigin.json()).projects[0].id,id);
   assert.equal((await api('/fabrication-tv/data',{},shared.body.token)).status,405);
   assert.equal((await api('/fabrication-tv/data?token=wrong')).status,404);
   assert.equal((await api('/projects',undefined,shared.body.token)).status,401);
-  const reload=await api('/fabrication-display',undefined,admin);assert.equal(reload.body.settings.budgets[id].hourlyWage,45);
+  const reload=await api('/fabrication-display',undefined,admin);assert.equal(reload.body.settings.budgets[id].hourlyWage,45);assert.equal(reload.body.settings.budgets[id].fabHoursAllocated,320);
   assert.equal((await api('/projects',undefined,admin)).body.projects.length,2);
   const none=await api('/fabrication-display',{...save,expectedRevision:1,projectIds:[]},admin);assert.equal(none.status,200);assert.equal((await api('/fabrication-tv/data?token='+shared.body.token)).body.projects.length,0);
  }finally{await mf.dispose();}
