@@ -1,0 +1,23 @@
+name: Inspect Fabrication TV production binding
+on:
+  push:
+    branches: [codex/fabrication-tv-production-binding]
+    paths:
+      - '.github/workflows/inspect-fabrication-binding.yml'
+      - 'worker/scripts/inspect-fabrication-binding.mjs'
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Read store binding identity without reading project data
+        run: node worker/scripts/inspect-fabrication-binding.mjs
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
