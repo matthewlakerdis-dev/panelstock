@@ -142,10 +142,9 @@ export default {
         return new Response(page.html,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Attendance-Environment':'production','Content-Security-Policy':page.policy+"; frame-ancestors 'none'"}});
       }
       if(url.pathname==='/invite' && request.method==='GET'){const nonce=randomToken();return new Response(buildUserInvitePage(nonce,env.ALLOWED_ORIGINS),{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Content-Security-Policy':`default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`}});}
-      if(url.pathname==='/fabrication-tv/health'&&request.method==='GET')return response(env.FABRICATION_DISPLAY_ENABLED==='true'?{ok:true,enabled:true,staging:env.SITE_ID!=='panelstock'}:{error:'Not found'},env.FABRICATION_DISPLAY_ENABLED==='true'?200:404,origin);
-      if(url.pathname==='/fabrication-tv/data'&&request.method==='GET'){
-        const shared=await store.readPublicFabricationDisplay(url.searchParams.get('token'));
-        return response(shared||{error:'Display link is unavailable'},shared?200:404,origin);
+      if(['/fabrication-tv/health','/fabrication-tv/data'].includes(url.pathname)&&request.method==='GET'){
+        const result=await store.handle(url.pathname,'GET',{},url.pathname.endsWith('/data')?url.searchParams.get('token'):'',request.headers.get('CF-Connecting-IP')||'unknown',app);
+        return response(result.body,result.status,origin);
       }
       if(url.pathname==='/live' && request.method==='GET')return store.fetch(request);
       const tvCode=(url.hostname==='tv.panelstockhq.com'&&url.pathname.match(/^\/([a-f0-9]{6})\/?$/i)?.[1])||url.pathname.match(/^\/tv\/([a-f0-9]{6})\/?$/i)?.[1];

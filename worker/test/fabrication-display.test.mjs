@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import vm from 'node:vm';
 import {createHash} from 'node:crypto';
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
 import {validateFabricationSettings,fabricationSnapshot,labourFigures,handleFabricationDisplay} from '../src/fabrication-display.js';
@@ -43,13 +44,14 @@ test('snapshot follows report area rules, deduplicates sheets and panels, and ex
 
 test('authenticated settings persist across reads and the public TV credential grants selected data only',async()=>{
  const built=process.env.WORKER_BUNDLE||new URL('../dist/index.js',import.meta.url);
- const mf=new Miniflare(convertV4MiniflareOptions({workers:[{name:'fabrication-display-test',modules:true,script:fs.readFileSync(built,'utf8'),compatibilityDate:'2026-08-21',compatibilityFlags:['nodejs_compat'],durableObjects:{INVENTORY:{className:'InventoryStore',useSQLite:true}},kvNamespaces:['LEGACY_KV'],bindings:{SITE_ID:'fabrication-display-test',MIGRATION_READY:'true',EMAIL_ENABLED:'false',FABRICATION_DISPLAY_ENABLED:'true'}}]}));
+ const mf=new Miniflare(convertV4MiniflareOptions({workers:[{name:'fabrication-display-test',modules:true,script:fs.readFileSync(built,'utf8'),compatibilityDate:'2026-08-21',compatibilityFlags:['nodejs_compat'],durableObjects:{INVENTORY:{className:'InventoryStore',useSQLite:true}},kvNamespaces:['LEGACY_KV'],bindings:{SITE_ID:'fabrication-display-test',MIGRATION_READY:'true',EMAIL_ENABLED:'false',FABRICATION_DISPLAY_ENABLED:'true',ALLOWED_ORIGINS:'https://web.panelstockhq.com'}}]}));
  const hash=(pin,user)=>createHash('sha256').update(`${pin}:${user}:panelstock`).digest('hex');
  try{
   const kv=await mf.getKVNamespace('LEGACY_KV');await kv.put('users',JSON.stringify({admin:{isAdmin:true,pinHash:hash('123456','admin')},staff:{isAdmin:false,pinHash:hash('654321','staff')}}));
   async function api(path,body,token){const r=await mf.dispatchFetch('http://localhost'+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})});return {status:r.status,body:await r.json()};}
   const admin=(await api('/login',{username:'admin',pin:'123456'})).body.token,staff=(await api('/login',{username:'staff',pin:'654321'})).body.token;
   assert.ok(admin);assert.ok(staff);
+  const health=await api('/fabrication-tv/health');assert.equal(health.status,200);assert.deepEqual(health.body,{ok:true,enabled:true,staging:true});
   assert.equal((await api('/fabrication-display')).status,401);
   assert.equal((await api('/fabrication-display',undefined,staff)).status,403);
   const first=await api('/projects',{name:'Example project'},admin),second=await api('/projects',{name:'Other project'},admin);
@@ -61,10 +63,23 @@ test('authenticated settings persist across reads and the public TV credential g
   assert.equal((await api('/fabrication-display/share',{},staff)).status,403);
   const shared=await api('/fabrication-display/share',{},admin);assert.equal(shared.status,200);
   const feed=await api('/fabrication-tv/data?token='+shared.body.token);assert.equal(feed.status,200);assert.equal(feed.body.projects.length,1);assert.equal(feed.body.projects[0].id,id);assert.equal(feed.body.projects[0].labour.estimatedWages,12150);
+  const crossOrigin=await mf.dispatchFetch('http://localhost/fabrication-tv/data?token='+shared.body.token,{headers:{Origin:'https://web.panelstockhq.com'}});assert.equal(crossOrigin.status,200);assert.equal(crossOrigin.headers.get('Access-Control-Allow-Origin'),'https://web.panelstockhq.com');assert.equal((await crossOrigin.json()).projects[0].id,id);
+  assert.equal((await api('/fabrication-tv/data',{},shared.body.token)).status,405);
   assert.equal((await api('/fabrication-tv/data?token=wrong')).status,404);
   assert.equal((await api('/projects',undefined,shared.body.token)).status,401);
   const reload=await api('/fabrication-display',undefined,admin);assert.equal(reload.body.settings.budgets[id].hourlyWage,45);
   assert.equal((await api('/projects',undefined,admin)).body.projects.length,2);
   const none=await api('/fabrication-display',{...save,expectedRevision:1,projectIds:[]},admin);assert.equal(none.status,200);assert.equal((await api('/fabrication-tv/data?token='+shared.body.token)).body.projects.length,0);
  }finally{await mf.dispose();}
+});
+test('the public TV transport uses the established handler and preserves credential denial',async()=>{
+ const source=fs.readFileSync(new URL('../src/index.js',import.meta.url),'utf8').replace(/^import .*\n/gm,'').replace(/^export \{.*\} from .*\n/gm,'').replace('export default {','globalThis.worker={');
+ const context={URL,Request,Response,TextEncoder,TextDecoder,crypto,console,setTimeout,originApp:()=> 'web',SAFETY_READER_PATH:'/safety/assets/'};
+ vm.runInNewContext(source,context);const worker=context.worker;
+ const calls=[],store={handle:async(...args)=>{calls.push(args);return {status:404,body:{error:'Display link is unavailable'}};}};
+ const env={INVENTORY:{getByName:()=>store},SITE_ID:'panelstock',ALLOWED_ORIGINS:'https://web.panelstockhq.com'};
+ const response=await worker.fetch(new Request('https://api.example/fabrication-tv/data?token=synthetic-invalid',{headers:{Origin:'https://web.panelstockhq.com'}}),env);
+ assert.equal(response.status,404);assert.equal(response.headers.get('Access-Control-Allow-Origin'),'https://web.panelstockhq.com');
+ assert.equal(calls[0][0],'/fabrication-tv/data');assert.equal(calls[0][1],'GET');assert.equal(Object.keys(calls[0][2]).length,0);assert.equal(calls[0][3],'synthetic-invalid');
+ assert.equal(Object.hasOwn(store,'readPublicFabricationDisplay'),false);
 });
