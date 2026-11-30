@@ -16087,8 +16087,9 @@ function compareCncOrders(a, b) {
       }
       return {rows,error:""};
     }
+    const reviewed=review(),plan=cncPdfImportPlan(reviewed.rows,cncPanels||[]);
     const areaService=globalThis.PanelStockCncPartRows,areaRows=areaService?.importAreaRows?.(pages,{project:project.name,normalizeInput:normalizeCncInput})||[],areaModel=areaService?.importAreas?.(areaRows,areaInputs,stickerState.areaSuggestions,cncPanels)||{values:{},errors:["Refresh PanelStock to edit panel m²."]};
-    const beforeAreas=review(),reviewed={rows:beforeAreas.rows.map(row=>({...row,fabricationArea:areaModel.values[row.targetKey]?.area??null})),error:beforeAreas.error||areaModel.errors[0]||""},plan=cncPdfImportPlan(reviewed.rows,cncPanels||[]);
+    reviewed.rows=reviewed.rows.map(row=>({...row,fabricationArea:areaModel.values[row.targetKey]?.area??null}));if(!reviewed.error)reviewed.error=areaModel.errors[0]||"";
     const areaVersion=areaSession.current.version;areaSession.current.keys=new Set(areaRows.filter(row=>areaService.classify(row.panelNumber).kind==="main").map(row=>row.targetKey));areaSession.current.values=areaModel.values;
     function changePartArea(key,value){const target=key+":0",session=areaSession.current;if(busy||!session.active||session.version!==areaVersion||!session.keys.has(target))return;setAreaInputs(current=>({...current,[target]:value}));setError("");}
     function resetPartArea(key){const target=key+":0",session=areaSession.current,value=session.values[target]?.stickerM2;if(busy||!session.active||session.version!==areaVersion||!session.keys.has(target)||!(value>0))return;setAreaInputs(current=>({...current,[target]:String(value)}));setError("");}
