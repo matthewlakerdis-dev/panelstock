@@ -9,11 +9,12 @@ function nodes(tree){if(Array.isArray(tree))return tree.flatMap(nodes);return tr
 function text(tree){if(Array.isArray(tree))return tree.map(text).join(' ');return tree&&typeof tree==='object'?text(tree.children):tree==null||typeof tree==='boolean'?'':String(tree);}
 function button(tree,label){return nodes(tree).find(node=>node.tag==='button'&&text(node).trim()===label);}
 function harness(items=[panel,exempt],{isAdmin=true,fetcher=null}={}){
- const states=[items,[],{panel:[['material','Material check']],metalwork:[],gate:[]},0,{},false],refs=[],calls=[],effects=[];let cursor=0,refCursor=0;
- const context={AbortController,setTimeout,clearTimeout,Date,Math,import_react:{createElement:(tag,props,...children)=>({tag,props:props||{},children})},useState(initial){const i=cursor++;if(!(i in states))states[i]=initial;return [states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;}];},useRef(initial){const i=refCursor++;return refs[i]||(refs[i]={current:initial});},useEffect(callback){effects.push(callback);},PanelQaRequirements:"requirements",PageHeading:'heading',ShieldCheck:'shield',ChevronRight:'chevron',Camera:'camera',Upload:'upload',Check:'check',BAKED_WORKER_URL:'https://example.test',PanelStock:{apiFetch:async(url,options)=>{calls.push({url,options});if(fetcher)return fetcher(url,options);return {ok:true,json:async()=>({items})};}}};
+ const states=[items,[],{panel:[['material','Material check']],metalwork:[],gate:[]},0,{},false],refs=[],calls=[],effects=[];let cursor=0,refCursor=0,effectCursor=0;
+ const context={window:{PanelStockPullRefresh:{subscribe:()=>()=>{}}},AbortController,setTimeout,clearTimeout,Date,Math,import_react:{createElement:(tag,props,...children)=>({tag,props:props||{},children})},useState(initial){const i=cursor++;if(!(i in states))states[i]=initial;return [states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;}];},useRef(initial){const i=refCursor++;return refs[i]||(refs[i]={current:initial});},useEffect(callback){const i=effectCursor++;if(!(i in effects))effects[i]=callback;},PanelQaRequirements:"requirements",PageHeading:'heading',ShieldCheck:'shield',ChevronRight:'chevron',Camera:'camera',Upload:'upload',Check:'check',BAKED_WORKER_URL:'https://example.test',PanelStock:{apiFetch:async(url,options)=>{calls.push({url,options});if(fetcher)return fetcher(url,options);return {ok:true,json:async()=>({items})};}}};
  const start=source.indexOf('  function QaCenter('),end=source.indexOf('  function AuditCenter(',start);vm.runInNewContext(source.slice(source.indexOf("  async function qaRequestJson("),source.indexOf("  function QaCenter("))+source.slice(start,end)+'globalThis.Component=QaCenter;',context);
- const render=()=>{cursor=refCursor=0;return context.Component({username:'reviewer',isAdmin,canManage:isAdmin});};
- return {states,calls,render,effects};
+ const mount=()=>{const cleanups=effects.map(effect=>effect());return()=>{for(const cleanup of cleanups)if(typeof cleanup==='function')cleanup();};};
+ const render=()=>{cursor=refCursor=effectCursor=0;return context.Component({username:'reviewer',isAdmin,canManage:isAdmin});};
+ return {states,calls,render,effects,mount};
 }
 function expand(h){let tree=h.render();nodes(tree).find(node=>node.props['aria-expanded']===false)?.props.onClick();return h.render();}
 
@@ -73,7 +74,7 @@ test('mobile report keeps QA requirement event history separate from inspection 
 
 test('mobile QA requirement management is admin-only and candidate save refreshes normal QA without stale overwrite',async()=>{
  const regular=harness([panel],{isAdmin:false});assert.equal(button(regular.render(),'QA requirements'),undefined);
- const old=defer(),fresh=defer();let requests=0;const h=harness([panel],{fetcher:()=>++requests===1?old.promise:fresh.promise});let tree=h.render();assert.ok(button(tree,'QA requirements'));h.effects[0]();
+ const old=defer(),fresh=defer();let requests=0;const h=harness([panel],{fetcher:()=>++requests===1?old.promise:fresh.promise});let tree=h.render();assert.ok(button(tree,'QA requirements'));h.mount();
  button(h.render(),'QA requirements').props.onClick();tree=h.render();assert.equal(tree.tag,'requirements');tree.props.onSaved({items:[preQa]});assert.equal(requests,2);
  fresh.resolve({ok:true,json:async()=>({items:[exempt],dispatches:[],checklists:listsForTest(),settings:{}})});await settle();assert.deepEqual(h.states[0].map(item=>item.id),['exempt']);
  old.resolve({ok:true,json:async()=>({items:[panel],dispatches:[],settings:{}})});await settle();assert.deepEqual(h.states[0].map(item=>item.id),['exempt']);assert.equal(h.states[0].some(item=>item.id==='pre-qa'),false);
