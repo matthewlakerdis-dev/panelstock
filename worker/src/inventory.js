@@ -1,5 +1,6 @@
 import {normalizeCncInput,cncDuplicateKey} from './cnc-input.js';
 import {validateCncStickerMetadata} from './cnc-sticker-review.js';
+import {validateCncFabricationArea} from './cnc-fabrication-area.js';
 import { requireCondition as check } from './security.js';
 import {normalizeCatalogueRate} from './catalogue-costing.js';
 export const FIELDS = ['variants','offcuts','catalog','reasons','transactions','photos','cncPanels'];
@@ -62,6 +63,7 @@ export function validateRecord(field, value, id) {
   }
   if (field === 'cncPanels') {
     if(value.sticker!==undefined&&value.sticker!==null)validateCncStickerMetadata(value.sticker,id);
+    if(value.fabricationArea!==undefined&&value.fabricationArea!==null)validateCncFabricationArea(value.fabricationArea);
     check(['pending','completed'].includes(value.status), 'Invalid CNC status');
     for (const key of ['orderNumber','sheetNumber','panelNumber']) check(text(value[key],200) && value[key].trim(), 'CNC reference required');
     if(value.stockVariantId!==undefined)check(text(value.stockVariantId,100)&&value.stockVariantId.trim(),'Invalid CNC stock sheet');
@@ -168,7 +170,7 @@ export function validateChanges(changes, actor, currentCncPanels = []) {
     }
     if(c.field==='cncPanels' && c.before && c.after && c.before.status==='pending' && c.after.status==='pending' && c.after.pdfRevision===c.before.pdfRevision && JSON.stringify(c.after)!==JSON.stringify(c.before)) {
       check(actor.isAdmin,'Only admins may edit scheduled CNC panels',403);
-      const editable=['orderNumber','jobReference','sheetNumber','panelNumber','stockItemType','stockItemId','stockVariantId','stockSku','sheetWidth','sheetHeight','totalPanelArea','panelAreaScope','pendingOffcut','pendingOffcuts','sticker','isRemake','isTemplate','remakeReason'];
+      const editable=['orderNumber','jobReference','sheetNumber','panelNumber','stockItemType','stockItemId','stockVariantId','stockSku','sheetWidth','sheetHeight','totalPanelArea','panelAreaScope','fabricationArea','pendingOffcut','pendingOffcuts','sticker','isRemake','isTemplate','remakeReason'];
       const immutableAfter={...c.after},immutableBefore={...c.before};
       for(const key of editable){delete immutableAfter[key];delete immutableBefore[key];}
       check(JSON.stringify(immutableAfter)===JSON.stringify(immutableBefore),'Only scheduled CNC details may be edited',409);
