@@ -16085,6 +16085,7 @@ function compareCncOrders(a, b) {
       return {rows,error:""};
     }
     const reviewed=review(),plan=cncPdfImportPlan(reviewed.rows,cncPanels||[]);
+    const parentContext=globalThis.PanelStockCncPartRows?.importParentContext?.(cncPanels,pages,{project:project.name,replacePendingIds:!reviewed.error&&!plan.error?[...plan.replacements.values()].map(panel=>panel.id):[]})||cncPanels;
     const stickerRows=reviewed.rows.map(row=>({...row,existingPanelId:plan.replacements.get(cncDuplicateKey(row))?.id||null}));
     const replacementRows=stickerRows.map(row=>{const previous=plan.replacements.get(cncDuplicateKey(row));return {...previous,...row,id:previous?.id||row.targetKey,pdfPage:row.pdfPage||null,pdfRevision:(previous?.pdfRevision||0)+1};});
     const clearPlan=globalThis.PanelStockCncStickerReview?.assemblyChangePlan?.(cncPanels,replacementRows)||{panelIds:[],rows:[],blocked:[...plan.replacements.values()].some(row=>row.sticker),message:"Refresh PanelStock to review this sticker-linked assembly.",signature:""};
@@ -16103,7 +16104,7 @@ function compareCncOrders(a, b) {
           h(Field,{label:"Project",children:h("p",{className:"mt-1 text-sm text-slate-600"},project.selected?project.name:"Select a project above")}),
           h(Field,{label:"Order number",children:h("input",{className:inputCls,value:page.orderNumber,onChange:event=>update(index,{orderNumber:event.target.value})})}),
           h(Field,{label:"Sheet number",children:h("input",{className:inputCls,value:page.sheetNumber,onChange:event=>update(index,{sheetNumber:event.target.value})})}),
-          h("div",{className:"col-span-full"},h(CncPartsEditor,{value:page.panelNumbers,rowKeys:page.draftKeys,multiple:true,label:"Parts on sheet "+page.sheetNumber,disabled:busy,contextPanels:cncPanels,scope:{project:project.name,orderNumber:page.orderNumber},onChange:(value,meta)=>{update(index,{panelNumbers:value,draftKeys:meta.rowKeys,partRows:meta.rows,partIssues:meta.issues});setError("");},onIssuesChange:issues=>setPages(current=>current.map((item,i)=>i===index&&JSON.stringify(item.partIssues||[])!==JSON.stringify(issues)?{...item,partIssues:issues}:item))})),
+          h("div",{className:"col-span-full"},h(CncPartsEditor,{value:page.panelNumbers,rowKeys:page.draftKeys,multiple:true,label:"Parts on sheet "+page.sheetNumber,disabled:busy,contextPanels:parentContext,scope:{project:project.name,orderNumber:page.orderNumber},onChange:(value,meta)=>{update(index,{panelNumbers:value,draftKeys:meta.rowKeys,partRows:meta.rows,partIssues:meta.issues});setError("");},onIssuesChange:issues=>setPages(current=>current.map((item,i)=>i===index&&JSON.stringify(item.partIssues||[])!==JSON.stringify(issues)?{...item,partIssues:issues}:item))})),
           h(Field,{label:"Panel area (m²)",children:h("input",{type:"number",step:"0.01",className:inputCls,value:page.panelArea,onChange:event=>update(index,{panelArea:event.target.value})})}),
           h("div",null,h(CncStockPicker,{variants,offcuts,selected:page.stockItemType&&page.stockItemId?`${page.stockItemType}:${page.stockItemId}`:"",onSelect:stock=>update(index,{stockItemType:stock?.itemType||"",stockItemId:stock?.id||"",stockSku:stock?.sku||"",sheetWidth:stock?.width||page.sheetWidth,sheetHeight:stock?.height||page.sheetHeight})}))
         ]),
