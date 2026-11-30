@@ -10,11 +10,12 @@ function button(tree,label){return nodes(tree).find(node=>node.tag==='button'&&t
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 function harness({items=[manual()],dispatches=[],isAdmin=false,canManage=true,fetcher=null,initialReport=null}={}){
- const states=[items,dispatches,{panel:[],metalwork:[['finish','Finish check']],gate:[]},0,{},false],refs=[],effects=[],calls=[];let cursor=0,refCursor=0;
- const context={AbortController,setTimeout,clearTimeout,Date,Math,import_react:{createElement:(tag,props,...children)=>({tag,props:props||{},children})},useState(initial){const i=cursor++;if(!(i in states))states[i]=initial;return [states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;}];},useRef(initial){const i=refCursor++;return refs[i]||(refs[i]={current:initial});},useEffect(callback){effects.push(callback);},PageHeading:'heading',ShieldCheck:'shield',ChevronRight:'chevron',Camera:'camera',Upload:'upload',Check:'check',BAKED_WORKER_URL:'https://example.test',PanelStock:{username:'manager',apiFetch:async(url,options)=>{const request={url,options,body:options?JSON.parse(options.body):undefined};calls.push(request);return fetcher?fetcher(request):{ok:true,json:async()=>({ok:true,items,dispatches})};}}};
+ const states=[items,dispatches,{panel:[],metalwork:[['finish','Finish check']],gate:[]},0,{},false],refs=[],effects=[],calls=[];let cursor=0,refCursor=0,effectCursor=0;
+ const context={window:{PanelStockPullRefresh:{subscribe:()=>()=>{}}},AbortController,setTimeout,clearTimeout,Date,Math,import_react:{createElement:(tag,props,...children)=>({tag,props:props||{},children})},useState(initial){const i=cursor++;if(!(i in states))states[i]=initial;return [states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;}];},useRef(initial){const i=refCursor++;return refs[i]||(refs[i]={current:initial});},useEffect(callback){const i=effectCursor++;if(!(i in effects))effects[i]=callback;},PageHeading:'heading',ShieldCheck:'shield',ChevronRight:'chevron',Camera:'camera',Upload:'upload',Check:'check',BAKED_WORKER_URL:'https://example.test',PanelStock:{username:'manager',apiFetch:async(url,options)=>{const request={url,options,body:options?JSON.parse(options.body):undefined};calls.push(request);return fetcher?fetcher(request):{ok:true,json:async()=>({ok:true,items,dispatches})};}}};
  const start=source.indexOf('  function QaCenter('),end=source.indexOf('  function AuditCenter(',start);vm.runInNewContext(source.slice(source.indexOf("  async function qaRequestJson("),source.indexOf("  function QaCenter("))+source.slice(start,end)+'globalThis.Component=QaCenter;',context);
- const render=()=>{cursor=refCursor=0;return context.Component({username:'manager',isAdmin,canManage,initialReport});};
- return {states,calls,effects,context,render};
+ const mount=()=>{const cleanups=effects.map(effect=>effect());return()=>{for(const cleanup of cleanups)if(typeof cleanup==='function')cleanup();};};
+ const render=()=>{cursor=refCursor=effectCursor=0;return context.Component({username:'manager',isAdmin,canManage,initialReport});};
+ return {states,calls,effects,context,render,mount};
 }
 function expanded(h){let tree=h.render();for(const toggle of nodes(tree).filter(node=>node.props['aria-expanded']===false))toggle.props.onClick();return h.render();}
 function row(tree,id='manual-one'){return nodes(tree).find(node=>node.tag==='article'&&node.props.key===id);}
@@ -43,13 +44,13 @@ test('mobile preserves the entry and confirmation on denied, stale or unconfirme
 
 test('mobile prevents double confirmation and ignores deleted-entry responses after close, logout or unmount',async()=>{
  for(const action of ['close','logout','unmount']){const pending=deferred(),h=harness({items:[manual(),manual('second',{reference:'Other entry'})],fetcher:()=>pending.promise});const tree=openDelete(h),staleCancel=button(tree,'Cancel');const request=confirm(tree);await confirm(tree);assert.equal(h.calls.length,1);assert.equal(button(h.render(),'Cancel').props.disabled,true);
-  if(action==='close'){staleCancel.props.onClick();openDelete(h,'second');}else if(action==='logout')h.context.PanelStock.username=null;else {const cleanup=h.effects[0]();cleanup();}
+  if(action==='close'){staleCancel.props.onClick();openDelete(h,'second');}else if(action==='logout')h.context.PanelStock.username=null;else {const cleanup=h.mount();cleanup();}
   pending.resolve({ok:true,json:async()=>({ok:true,deletedId:'manual-one',items:[],dispatches:[]})});await request;assert.equal(h.states[0].length,2);if(action==='close'){assert.match(text(h.render()),/Other entry/);assert.ok(button(h.render(),'Delete entry'));}
  }
 });
 
 test('mobile invalidates an older QA refresh so it cannot restore a successfully deleted entry',async()=>{
- const pending=deferred(),h=harness({fetcher:async request=>request.options?{ok:true,json:async()=>({ok:true,deletedId:'manual-one',items:[],dispatches:[]})}:pending.promise});const tree=openDelete(h);h.effects[0]();await confirm(tree);assert.equal(h.states[0].length,0);pending.resolve({ok:true,json:async()=>({items:[manual()],dispatches:[]})});await settle();assert.equal(h.states[0].length,0);assert.match(text(h.render()),/No QA items match these filters/);
+ const pending=deferred(),h=harness({fetcher:async request=>request.options?{ok:true,json:async()=>({ok:true,deletedId:'manual-one',items:[],dispatches:[]})}:pending.promise});const tree=openDelete(h);h.mount();await confirm(tree);assert.equal(h.states[0].length,0);pending.resolve({ok:true,json:async()=>({items:[manual()],dispatches:[]})});await settle();assert.equal(h.states[0].length,0);assert.match(text(h.render()),/No QA items match these filters/);
 });
 
 test('mobile rechecks a pending confirmation when the entry gains inspection history before submission',async()=>{
