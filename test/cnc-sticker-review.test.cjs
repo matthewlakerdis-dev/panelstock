@@ -108,7 +108,7 @@ async function confirm(v){return change(v,'Confirm reviewed sticker areas and ca
 async function click(v,label){const found=v.draw().find(node=>node.type==='button'&&node.children?.includes?.(label));assert.ok(found,label);await found.onClick();return v.settle();}
 
 test('optional upload blocks scheduling immediately and only emits a ready review after explicit confirmation',async t=>{
- let finish;const v=view(t,()=>new Promise(resolve=>{finish=resolve;}));await v.settle();assert.deepEqual(v.latest,{attached:false,ready:true,review:null});
+ let finish;const v=view(t,()=>new Promise(resolve=>{finish=resolve;}));await v.settle();assert.deepEqual(v.latest,{attached:false,ready:true,review:null,areaSuggestions:null});
  const request=input(v,'Panel stickers PDF').onChange({target:{files:[file],value:'selected'}});assert.deepEqual(v.latest,{attached:true,ready:false,review:null});assert.equal(input(v,'Panel stickers PDF').disabled,true);
  finish(parsed());await request;let all=await v.settle();assert.equal(v.latest.ready,false);assert.equal(v.latest.review,null);assert.equal(input(v,'Scheduling row for label-main').value,'draft-main');assert.equal(input(v,'Scheduling row for label-l').value,'draft-l');assert.match(words(all),/1\.237 m² including caps/);assert.match(words(all),/QA exemption planned/);
  await confirm(v);assert.equal(v.latest.ready,true);assert.equal(v.latest.review.confirmed,true);assert.equal(v.latest.review.decisions['label-r'],'draft-r');assert.deepEqual(v.latest.review.scope,scope);assert.equal(v.latest.review.signature,api.draftSignature(v.props.rows,scope));assert.equal('status' in v.latest.review,false);
@@ -129,7 +129,7 @@ test('printed project/order mismatches require a separate acknowledgement follow
 });
 test('a failed PDF stays attached and blocks scheduling until it is successfully reviewed or explicitly removed',async t=>{
  const v=view(t,async()=>{throw Error('No readable panel header');});await v.settle();const all=await upload(v);assert.equal(v.latest.attached,true);assert.equal(v.latest.ready,false);assert.equal(v.latest.review,null);assert.match(words(all),/No readable panel header/);assert.equal(v.draw().some(node=>node['aria-label']==='Scheduling row for label-main'),false);
- await click(v,'Remove sticker PDF');assert.deepEqual(v.latest,{attached:false,ready:true,review:null});
+ await click(v,'Remove sticker PDF');assert.deepEqual(v.latest,{attached:false,ready:true,review:null,areaSuggestions:null});
 });
 test('an asynchronous PDF result uses the current draft rows instead of assigning removed targets',async t=>{
  let finish;const v=view(t,()=>new Promise(resolve=>{finish=resolve;}));await v.settle();const request=input(v,'Panel stickers PDF').onChange({target:{files:[file],value:'selected'}});

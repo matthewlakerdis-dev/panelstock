@@ -14001,6 +14001,7 @@ ${xrefStart}
         sheetWidth: Number(r.sheetWidth),
         sheetHeight: Number(r.sheetHeight),
         totalPanelArea: Number(r.totalPanelArea),
+        ...(Object.hasOwn(r,"fabricationArea")?{fabricationArea:r.fabricationArea}:{}),
         ...(r.panelAreaScope ? {panelAreaScope:r.panelAreaScope} : {}),
         pendingOffcuts: Array.isArray(r.pendingOffcuts)?r.pendingOffcuts:r.pendingOffcut?[r.pendingOffcut]:[],
         pendingOffcut: Array.isArray(r.pendingOffcuts)?r.pendingOffcuts[0]||null:r.pendingOffcut||null,
@@ -16029,6 +16030,8 @@ function compareCncOrders(a, b) {
     const h=import_react.createElement,[pages,setPages]=useState([]),[busy,setBusy]=useState(false),[error,setError]=useState(""),[fileName,setFileName]=useState(""),[removed,setRemoved]=useState([]),[project,setProject]=useState({name:"",selected:false});
 
     const [stickerState,setStickerState]=useState({attached:false,ready:true,review:null}),saving=useRef(false),[clearSignature,setClearSignature]=useState("");
+    const [areaInputs,setAreaInputs]=useState({}),areaSession=useRef({active:true,version:0,keys:new Set(),values:{}});
+    useEffect(()=>{areaSession.current.active=true;return()=>{areaSession.current.active=false;areaSession.current.version++;};},[]);
     const stickerView=globalThis.PanelStockCncStickerReview?.View;
     const choices=[...variants,...offcuts].filter(item=>item.qty>0);
     const proposals=page=>Array.isArray(page.proposedOffcuts)?page.proposedOffcuts:page.proposedOffcut?[page.proposedOffcut]:[];
@@ -16056,7 +16059,7 @@ function compareCncOrders(a, b) {
     async function analyse(event){
       const file=event.target.files?.[0];if(!file)return;setFileName(file.name);
       if(file.type!=="application/pdf"||file.size>8*1024*1024){setError("Choose a PDF under 8 MB.");return;}
-      setBusy(true);setError("");setPages([]);setRemoved([]);setProject({name:"",selected:false});setStickerState({attached:false,ready:true,review:null});
+      setBusy(true);setError("");setPages([]);setRemoved([]);setProject({name:"",selected:false});setStickerState({attached:false,ready:true,review:null});setAreaInputs({});areaSession.current.version++;areaSession.current.keys=new Set();areaSession.current.values={};
       try{
         const pdf=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(file);}),response=await PanelStock.apiFetch(BAKED_WORKER_URL+"/cnc-pdf/analyse",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pdf})}),result=await response.json();
         if(!response.ok)throw Error(result.error||"The CNC PDF could not be analysed.");
@@ -16085,8 +16088,14 @@ function compareCncOrders(a, b) {
       return {rows,error:""};
     }
     const reviewed=review(),plan=cncPdfImportPlan(reviewed.rows,cncPanels||[]);
+    const areaService=globalThis.PanelStockCncPartRows,areaRows=areaService?.importAreaRows?.(pages,{project:project.name,normalizeInput:normalizeCncInput})||[],areaModel=areaService?.importAreas?.(areaRows,areaInputs,stickerState.areaSuggestions,cncPanels)||{values:{},errors:["Refresh PanelStock to edit panel m²."]};
+    reviewed.rows=reviewed.rows.map(row=>({...row,fabricationArea:areaModel.values[row.targetKey]?.area??null}));if(!reviewed.error)reviewed.error=areaModel.errors[0]||"";
+    const areaVersion=areaSession.current.version;areaSession.current.keys=new Set(areaRows.filter(row=>areaService.classify(row.panelNumber).kind==="main").map(row=>row.targetKey));areaSession.current.values=areaModel.values;
+    function changePartArea(key,value){const target=key+":0",session=areaSession.current;if(busy||!session.active||session.version!==areaVersion||!session.keys.has(target))return;setAreaInputs(current=>({...current,[target]:value}));setError("");}
+    function resetPartArea(key){const target=key+":0",session=areaSession.current,value=session.values[target]?.stickerM2;if(busy||!session.active||session.version!==areaVersion||!session.keys.has(target)||!(value>0))return;setAreaInputs(current=>({...current,[target]:String(value)}));setError("");}
     const parentContext=globalThis.PanelStockCncPartRows?.importParentContext?.(cncPanels,pages,{project:project.name,replacePendingIds:!reviewed.error&&!plan.error?[...plan.replacements.values()].map(panel=>panel.id):[]})||cncPanels;
     const stickerRows=reviewed.rows.map(row=>({...row,existingPanelId:plan.replacements.get(cncDuplicateKey(row))?.id||null}));
+    const stickerDraftRows=areaRows.map(row=>({...row,existingPanelId:plan.replacements.get(cncDuplicateKey(row))?.id||null}));
     const replacementRows=stickerRows.map(row=>{const previous=plan.replacements.get(cncDuplicateKey(row));return {...previous,...row,id:previous?.id||row.targetKey,pdfPage:row.pdfPage||null,pdfRevision:(previous?.pdfRevision||0)+1};});
     const clearPlan=globalThis.PanelStockCncStickerReview?.assemblyChangePlan?.(cncPanels,replacementRows)||{panelIds:[],rows:[],blocked:[...plan.replacements.values()].some(row=>row.sticker),message:"Refresh PanelStock to review this sticker-linked assembly.",signature:""};
     function submit(){if(busy||saving.current)return;if(reviewed.error||plan.error){setError(reviewed.error||plan.error);return;}if(stickerState.attached&&(!stickerState.ready||stickerState.review?.signature!==globalThis.PanelStockCncStickerReview?.draftSignature?.(stickerRows,{project:project.name,orderNumber:String(pages[0]?.orderNumber||"")}))){setError("Complete and confirm the sticker review, or remove the sticker PDF before scheduling.");return;}if(clearPlan.blocked||(clearPlan.panelIds.length&&clearSignature!==clearPlan.signature)){setError(clearPlan.blocked?clearPlan.message:"Confirm clearing the previous assembly sticker assignments before saving.");return;}saving.current=true;try{if(onSave(stickerRows,{replacePending:true,clearStickerPanelIds:clearPlan.panelIds,clearStickerSignature:clearPlan.signature,...(stickerState.review?{stickerReview:stickerState.review}:{})})===false)return;onClose();}finally{saving.current=false;}}
@@ -16104,7 +16113,7 @@ function compareCncOrders(a, b) {
           h(Field,{label:"Project",children:h("p",{className:"mt-1 text-sm text-slate-600"},project.selected?project.name:"Select a project above")}),
           h(Field,{label:"Order number",children:h("input",{className:inputCls,value:page.orderNumber,onChange:event=>update(index,{orderNumber:event.target.value})})}),
           h(Field,{label:"Sheet number",children:h("input",{className:inputCls,value:page.sheetNumber,onChange:event=>update(index,{sheetNumber:event.target.value})})}),
-          h("div",{className:"col-span-full"},h(CncPartsEditor,{value:page.panelNumbers,rowKeys:page.draftKeys,multiple:true,label:"Parts on sheet "+page.sheetNumber,disabled:busy,contextPanels:parentContext,scope:{project:project.name,orderNumber:page.orderNumber},onChange:(value,meta)=>{update(index,{panelNumbers:value,draftKeys:meta.rowKeys,partRows:meta.rows,partIssues:meta.issues});setError("");},onIssuesChange:issues=>setPages(current=>current.map((item,i)=>i===index&&JSON.stringify(item.partIssues||[])!==JSON.stringify(issues)?{...item,partIssues:issues}:item))})),
+          h("div",{className:"col-span-full"},h(CncPartsEditor,{value:page.panelNumbers,rowKeys:page.draftKeys,multiple:true,label:"Parts on sheet "+page.sheetNumber,disabled:busy,areaValues:Object.fromEntries((page.draftKeys||[]).map(key=>[key,areaModel.values[key+":0"]])),onAreaChange:changePartArea,onAreaReset:resetPartArea,contextPanels:parentContext,scope:{project:project.name,orderNumber:page.orderNumber},onChange:(value,meta)=>{update(index,{panelNumbers:value,draftKeys:meta.rowKeys,partRows:meta.rows,partIssues:meta.issues});setError("");},onIssuesChange:issues=>setPages(current=>current.map((item,i)=>i===index&&JSON.stringify(item.partIssues||[])!==JSON.stringify(issues)?{...item,partIssues:issues}:item))})),
           h(Field,{label:"Panel area (m²)",children:h("input",{type:"number",step:"0.01",className:inputCls,value:page.panelArea,onChange:event=>update(index,{panelArea:event.target.value})})}),
           h("div",null,h(CncStockPicker,{variants,offcuts,selected:page.stockItemType&&page.stockItemId?`${page.stockItemType}:${page.stockItemId}`:"",onSelect:stock=>update(index,{stockItemType:stock?.itemType||"",stockItemId:stock?.id||"",stockSku:stock?.sku||"",sheetWidth:stock?.width||page.sheetWidth,sheetHeight:stock?.height||page.sheetHeight})}))
         ]),
@@ -16119,7 +16128,7 @@ function compareCncOrders(a, b) {
         ]))),
         page.offcutRows.length<20&&h("button",{type:"button",disabled:busy,className:"text-xs font-semibold text-cyan-800",onClick:()=>update(index,{offcutRows:[...page.offcutRows,{length:"",width:"",keep:false}]})},"Add another offcut")
       ])),
-      typeof stickerView==="function"&&h(stickerView,{React:import_react,rows:reviewed.error?[]:stickerRows,scope:{project:project.name,orderNumber:String(pages[0]?.orderNumber||"")},base:BAKED_WORKER_URL,onChange:setStickerState,loadContext:loadCncStickerContext}),
+      typeof stickerView==="function"&&h(stickerView,{React:import_react,rows:stickerDraftRows,scope:{project:project.name,orderNumber:String(pages[0]?.orderNumber||"")},base:BAKED_WORKER_URL,onChange:setStickerState,loadContext:loadCncStickerContext}),
       clearPlan.panelIds.length>0&&h(CncStickerClearWarning,{plan:clearPlan,confirmedSignature:clearSignature,onChange:setClearSignature}),
       pages.length>0&&h("p",{role:plan.error||reviewed.error?"alert":"status",className:plan.error||reviewed.error?"mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700":"mt-4 rounded-lg bg-cyan-50 p-3 text-sm text-cyan-900"},plan.error||reviewed.error||`${plan.replacements.size} existing pending panel${plan.replacements.size===1?"":"s"} will be updated · ${reviewed.rows.length-plan.replacements.size} new panel${reviewed.rows.length-plan.replacements.size===1?"":"s"} will be added. Panels not listed in this PDF are kept.`),
       h("div",{className:"ps-entry-actions"},[pages.length>0&&h("button",{type:"button",onClick:submit,disabled:busy||Boolean(plan.error)||Boolean(reviewed.error)||(stickerState.attached&&!stickerState.ready),className:"ps-entry-primary"},"Save reviewed sheets"),h("button",{type:"button",onClick:onClose,className:"ps-entry-cancel"},"Cancel")])
