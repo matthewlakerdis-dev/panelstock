@@ -354,7 +354,7 @@ def _word_baseline(word):
             min(along), max(along), max(across) - min(across))
 
 
-def _offcut_annotation_words(words, baselines):
+def _offcut_annotation_words(words, baselines, notes=None):
     """Exclude dimension tokens only within a complete, aligned OFFCUT note.
 
     Numeric panel IDs remain valid everywhere else, even when their value is
@@ -367,6 +367,8 @@ def _offcut_annotation_words(words, baselines):
             continue
         dx, dy, level, anchor_start, end, height = baselines[index]
         font = (word.get("chars") or [{}])[0].get("fontname")
+        colour = (word.get("chars") or [{}])[0].get("non_stroking_color")
+        matches = []
         following, below = [], []
         for other, baseline in enumerate(baselines):
             if other == index or baseline is None:
@@ -374,7 +376,8 @@ def _offcut_annotation_words(words, baselines):
             ox, oy, other_level, start, other_end, other_height = baseline
             other_font = (words[other].get("chars") or [{}])[0].get("fontname")
             if (dx * ox + dy * oy > .9999
-                    and abs(other_height - height) <= height * .2 and font == other_font):
+                    and abs(other_height - height) <= height * .2 and font == other_font
+                    and colour == (words[other].get("chars") or [{}])[0].get("non_stroking_color")):
                 if abs(other_level - level) <= .2 and start >= end - .01:
                     following.append((start, other_end, other))
                 elif height * .8 <= level - other_level <= height * 1.6:
@@ -383,7 +386,7 @@ def _offcut_annotation_words(words, baselines):
         # Narrow stock remnants wrap the complete size onto a centred second
         # line. Font, writing direction, line spacing and centre must all match.
         for start, _, other, other_level in below:
-            if re.match(r"\d", _word_text(words[other])):
+            if re.match(r"[+-]?\d", _word_text(words[other])):
                 row = [(s, e, i) for s, e, i, y in below if abs(y - other_level) <= .2 and s >= start - .01]
                 contexts.append((row, start, True))
         for following, cursor, wrapped in contexts:
@@ -395,11 +398,67 @@ def _offcut_annotation_words(words, baselines):
                 selected.append(other)
                 text.append(_word_text(words[other]))
                 cursor = other_end
-                if re.fullmatch(r"\d+(?:\.\d+)?\s*[x\u00d7]\s*\d+(?:\.\d+)?", " ".join(text), re.I):
+                match = re.fullmatch(r"([+-]?\d+(?:\.\d+)?)\s*[x\u00d7]\s*([+-]?\d+(?:\.\d+)?)", " ".join(text), re.I)
+                if match:
                     if not wrapped or abs((sequence_start + cursor) / 2 - (anchor_start + end) / 2) <= height * .5:
-                        ignored.update(selected)
+                        # Different-font text between the size tokens cannot
+                        # disappear merely because it failed the style filter.
+                        row_level = baselines[selected[0]][2]
+                        interval_start = sequence_start if wrapped else end
+                        intrusion = any(other not in selected and other != index and baseline is not None
+                                        and dx * baseline[0] + dy * baseline[1] > .9999
+                                        and abs(baseline[2] - row_level) <= .2
+                                        and baseline[3] < cursor - .01 and baseline[4] > interval_start + .01
+                                        for other, baseline in enumerate(baselines))
+                        if not intrusion:
+                            ignored.update(selected)
+                            matches.append({"length": float(match.group(1)), "width": float(match.group(2)),
+                                            "words": tuple(selected)})
                     break
+        if notes is not None:
+            notes.append({"anchor": index, "matches": matches})
     return ignored
+
+
+def _written_offcuts(words, sheet_width, sheet_height, geometric, minimum_offcut_size):
+    """Prefer complete printed sizes without guessing where a remnant lies."""
+    notes = []
+    _offcut_annotation_words(words, [_word_baseline(word) for word in words], notes)
+    if not notes:
+        return None, []
+    warnings = []
+    if any(not note["matches"] for note in notes):
+        warnings.append("Written OFFCUT note is incomplete or not aligned; review required")
+    complete = [note for note in notes if note["matches"]]
+    if not complete:
+        return None, warnings
+    if len(complete) > 20:
+        return [], warnings + ["Written OFFCUT notes exceed the 20-remnant limit; review required"]
+    sizes = []
+    for note in complete:
+        dimensions = {(match["length"], match["width"]) for match in note["matches"]}
+        if len(dimensions) != 1:
+            return [], warnings + ["Written OFFCUT note contains conflicting sizes; review required"]
+        sizes.append(next(iter(dimensions)))
+    if (not all(math.isfinite(value) and value > 0 for value in (sheet_width, sheet_height))
+            or any(not all(math.isfinite(value) and value > 0 for value in size)
+                   or max(size) > max(sheet_width, sheet_height)
+                   or min(size) > min(sheet_width, sheet_height) for size in sizes)):
+        return [], warnings + ["Written OFFCUT size is invalid or exceeds the declared sheet; review required"]
+    if sum(length * width for length, width in sizes) > sheet_width * sheet_height:
+        return [], warnings + ["Written OFFCUT sizes conflict with the declared sheet area; review required"]
+    if any(min(size) < minimum_offcut_size for size in sizes):
+        return [], warnings + ["Written OFFCUT size is below the configured minimum; review required"]
+    layouts = [proposal.get("layout") for proposal in geometric]
+    layout = layouts[0] if layouts and all(value == layouts[0] for value in layouts) else None
+    if not (isinstance(layout, dict) and layout.get("anchor") == "bottom-left"
+            and all(isinstance(layout.get(key), (int, float)) and math.isfinite(layout[key]) and layout[key] > 0
+                    for key in ("usedLength", "usedWidth"))):
+        layout = None
+        warnings.append("Written OFFCUT sizes have no verified machining layout; confirm the source sheet before keeping them")
+    return [{"length": length, "width": width, "dimensionOrder": "sheet", "cutEdgeAllowance": 0,
+             "minimumOffcutSize": minimum_offcut_size, "confidence": "written",
+             **({"layout": layout} if layout is not None else {})} for length, width in sizes], warnings
 
 
 def _remake_annotation_words(words, baselines):
@@ -506,7 +565,8 @@ def analyse_cnc_pdf(payload, cut_edge_allowance=DEFAULT_CUT_EDGE_ALLOWANCE_MM, m
             project = _row_value(words, "PROJECT:", page.width * .65)
             material = _row_value(words, "MATERIAL:", page.width * .65)
             finish = _row_value(words, "FINISH:", page.width * .65)
-            size = re.search(r"(\d+(?:\.\d+)?)\s*[Xx×]\s*(\d+(?:\.\d+)?)", _row_value(words, "SIZE:", page.width * .65))
+            size_text = _row_value(words, "SIZE:", page.width * .65)
+            size = re.search(r"(\d+(?:\.\d+)?)\s*[Xx×]\s*(\d+(?:\.\d+)?)", size_text)
             sheet_width, sheet_height = (float(size.group(1)), float(size.group(2))) if size else (0, 0)
             order_text = _order_value(words)
             qty_text = _row_value(words, "QTY:")
@@ -519,6 +579,7 @@ def analyse_cnc_pdf(payload, cut_edge_allowance=DEFAULT_CUT_EDGE_ALLOWANCE_MM, m
                 sheet_number = values[-1]["text"] if values else ""
             sheet_rects = _sheet_rects(page, sheet_width, sheet_height)
             panel_ids = []
+            panel_words = []
             if sheet_rects:
                 rect = max(sheet_rects, key=lambda r: r["width"] * r["height"])
                 # Small CAD labels can sit less than the default 3 pt word gap
@@ -530,9 +591,10 @@ def analyse_cnc_pdf(payload, cut_edge_allowance=DEFAULT_CUT_EDGE_ALLOWANCE_MM, m
                                for j, char in enumerate(word.get("chars") or [])}
                 id_words.sort(key=lambda word: min((glyph_order.get(id(char), (len(words), 0))
                                                    for char in word.get("chars") or []), default=(len(words), 0)))
-                panel_ids = _panel_ids([word for word in id_words
-                                       if rect["x0"] <= word["x0"] <= rect["x1"]
-                                       and rect["top"] <= word["top"] <= rect["bottom"]])
+                panel_words = [word for word in id_words
+                               if rect["x0"] <= word["x0"] <= rect["x1"]
+                               and rect["top"] <= word["top"] <= rect["bottom"]]
+                panel_ids = _panel_ids(panel_words)
             ocr_warning = ""
             if not panel_ids and sheet_rects:
                 panel_ids, ocr_warning = _ocr_panel_ids(page, rect)
@@ -541,6 +603,9 @@ def analyse_cnc_pdf(payload, cut_edge_allowance=DEFAULT_CUT_EDGE_ALLOWANCE_MM, m
             printed_panel_area = _number(compact, r"PANEL\s*m2\s*(\d+(?:\.\d+)?)", None)
             valid_panel_area = printed_panel_area is not None and 0 < printed_panel_area <= sheet_area
             proposed_offcuts = _offcuts(page, sheet_width, sheet_height, cut_edge_allowance, minimum_offcut_size) if size else []
+            written_offcuts, written_warnings = _written_offcuts(panel_words, sheet_width, sheet_height, proposed_offcuts, minimum_offcut_size)
+            if written_offcuts is not None:
+                proposed_offcuts = written_offcuts
             item = {
                 "page": index + 1,
                 "project": project,
@@ -555,12 +620,12 @@ def analyse_cnc_pdf(payload, cut_edge_allowance=DEFAULT_CUT_EDGE_ALLOWANCE_MM, m
                 "printedSheetArea": printed_sheet_area,
                 "printedPanelArea": printed_panel_area,
                 "printedWastePercent": _number(compact, r"WASTE\s*(\d+(?:\.\d+)?)\s*%", None),
-                "stockType": "offcut" if size and "OFFCUT" in compact.upper() else "sheet",
+                "stockType": "offcut" if size and re.search(r"\bOFFCUT\b", size_text, re.I) else "sheet",
                 "panelArea": printed_panel_area if valid_panel_area else None,
                 "panelIds": panel_ids,
                 "proposedOffcuts": proposed_offcuts,
                 "proposedOffcut": proposed_offcuts[0] if proposed_offcuts else None,
-                "warnings": [],
+                "warnings": written_warnings,
             }
             if ocr_warning: item["warnings"].append(ocr_warning)
             if size and sheet_rects and _sheet_axis_dimensions(rect, sheet_width, sheet_height) is None:
