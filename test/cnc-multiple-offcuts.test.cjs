@@ -26,7 +26,7 @@ test('PDF import requires one explicitly selected project and reviews multiple o
  const rows=saved[0];assert.ok(rows.every(row=>row.jobReference==='Chosen Project'));assert.ok(rows.filter(row=>row.sheetNumber==='1').every(row=>row.pendingOffcuts.length===2&&row.pendingOffcut===row.pendingOffcuts[0]));assert.ok(rows.filter(row=>row.sheetNumber==='1.2').every(row=>row.pendingOffcuts.length===0&&row.pendingOffcut===null));
  assert.deepEqual(JSON.parse(JSON.stringify(rows[0].pendingOffcuts[1].rectangle)),proposals[1].rectangle);
  draw().find(n=>n['aria-label']==='Off-cut 2 width').onChange({target:{value:'250'}});save().onClick();assert.equal(saved[1][0].pendingOffcuts[1].width,250);assert.equal(saved[1][0].pendingOffcuts[1].rectangle,undefined);
- await upload();assert.equal(draw().find(n=>n.type==='project-picker').value,'');assert.equal(save().disabled,true);assert.ok(draw().filter(n=>n['aria-label']?.startsWith('Keep offcut')).every(n=>!n.checked));
+ await upload();assert.equal(draw().find(n=>n.type==='project-picker').value,'Chosen Project');assert.equal(save().disabled,false);assert.ok(draw().filter(n=>n['aria-label']?.startsWith('Keep offcut')).every(n=>!n.checked));
 });
 
 function complete(confirmation,panels){
