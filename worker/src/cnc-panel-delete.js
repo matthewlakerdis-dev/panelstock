@@ -10,6 +10,10 @@ const sheetKey=panel=>JSON.stringify(JSON.parse(cncDuplicateKey(panel)).slice(0,
 const signature=panels=>JSON.stringify(panels.slice().sort((a,b)=>a.id.localeCompare(b.id)));
 const has=value=>value!==undefined&&value!==null&&value!==''&&value!==false;
 const empty=value=>value===undefined||value===null||Array.isArray(value)&&value.length===0;
+const object=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
+const inspected=value=>value?.latest!=null||!['history','photoAdditions','photos'].every(key=>empty(value?.[key]))||['photo','results','notes','checkedBy','checkedAt'].some(key=>has(value?.[key]));
+const exemptionOnly=record=>(record.qaExemption==null||object(record.qaExemption)&&!inspected(record.qaExemption))&&(empty(record.qaExemptionHistory)||Array.isArray(record.qaExemptionHistory)&&record.qaExemptionHistory.every(event=>object(event)&&['grant','revoke'].includes(event.action)&&!inspected(event)));
+const exemptionParents=record=>[record?.qaExemption?.mainPanelId,...(Array.isArray(record?.qaExemptionHistory)?record.qaExemptionHistory.map(event=>event?.mainPanelId):[])].filter(has);
 const fields=new Set(['action','panelId','reason','mutationId','expectedPanelNumber','expectedCompletedAt','productionSignature','revision','restoreEpoch']);
 
 function deletionIndex(store){
@@ -55,10 +59,10 @@ function stateFor(store,id){
   if(store.read(ARCHIVE+id,null)||deletionIndex(store)?.panelIds.includes(id))return block('This record has already been archived. Refresh CNC and QA.');
   const matching=records.filter(record=>record.id===id),record=matching[0];state.record=record||null;
   if(matching.length>1||record&&record.kind!=='panel')return block('This record has conflicting QA identities. Review its history first.');
-  if(record&&(![undefined,null,'','awaiting'].includes(record.status)||record.latest!=null||!['history','photoAdditions','photos','qaExemptionHistory','qaResetHistory','replacementSelectionHistory'].every(key=>empty(record[key]))||['photo','results','notes','checkedBy','checkedAt','qaExemption','qaReset'].some(key=>has(record[key]))))return block('This panel has inspection evidence or a previous QA decision. Preserve that history and review it manually.');
+  if(record&&(![undefined,null,'','awaiting','not_required'].includes(record.status)||inspected(record)||!exemptionOnly(record)||!['qaResetHistory','replacementSelectionHistory'].every(key=>empty(record[key]))||has(record.qaReset)))return block('This panel has inspection evidence or protected QA history. Preserve that history and review it manually.');
   if(['remakeOf','replacementId','replacementStatus','resolvedSeparatelyAt','replacementSelectedAt'].some(key=>has(record?.[key]))||records.some(other=>other.id!==id&&(other.remakeOf===id||other.replacementId===id)))return block('This panel is linked to recut or replacement work. Review those links first.');
   const relation=qaAssemblyRelation(panel,panels),assembly=mainQaAssembly(panel,panels,records);
-  if(relation||assembly||panel.sticker||store.read('qa-assembly-link:'+id,null)||panels.some(other=>other.id!==id&&(other.sticker?.mainPanelId===id||sameAssemblyOrder(panel,other)&&normal(qaAssemblyRelation(other,panels)?.parentReference)===normal(panel.panelNumber))))return block('This panel belongs to a cap or sticker assembly. Preserve its main-panel associations.');
+  if(relation||assembly||panel.sticker||store.read('qa-assembly-link:'+id,null)||exemptionParents(record).length||records.some(other=>other.id!==id&&exemptionParents(other).includes(id))||panels.some(other=>other.id!==id&&(other.sticker?.mainPanelId===id||sameAssemblyOrder(panel,other)&&normal(qaAssemblyRelation(other,panels)?.parentReference)===normal(panel.panelNumber))))return block('This panel belongs to a cap or sticker assembly. Preserve its main-panel associations.');
   if(panelAreaFor(panel,record,readPanelAreaWithSticker(store,panel,area))||panel.fabricationArea!=null||area?.value!=null||record?.panelArea!=null)return block('An actual panel area is recorded. Review the area before removing this CNC record.');
   if(dispatches.some(dispatch=>dispatch.lines?.some(line=>line.id===id))||orders.some(order=>references(order,id)))return block('This panel is referenced by dispatch or order progress and cannot be removed here.');
   for(const load of loads){
@@ -77,7 +81,7 @@ function stateFor(store,id){
 function planFor(store,state){
   const {panel,waiting}=state,revision=store.read('revision',0),restoreEpoch=store.read('restoreEpoch',0);
   check(Number.isSafeInteger(revision)&&revision>=0&&Number.isSafeInteger(restoreEpoch)&&restoreEpoch>=0,'Refresh the saved production revision.',409);
-  return {panelId:panel.id,panelNumber:panel.panelNumber??null,project:String(panel.jobReference??''),orderNumber:String(panel.orderNumber??''),sheetNumber:String(panel.sheetNumber??''),completedAt:panel.completedAt??null,completedBy:panel.completedBy??null,productionSignature:qaProductionSignature(panel),revision,restoreEpoch,eligible:state.eligible,blockedReason:state.blockedReason,effects:{recordsRemoved:1,waitingLoadIds:waiting.map(load=>load.id),emptyWaitingLoadIds:waiting.filter(load=>load.panelIds.length===1).map(load=>load.id),stockAdjustments:[],cutHistoryPreserved:true}};
+  return {panelId:panel.id,panelNumber:panel.panelNumber??null,project:String(panel.jobReference??''),orderNumber:String(panel.orderNumber??''),sheetNumber:String(panel.sheetNumber??''),completedAt:panel.completedAt??null,completedBy:panel.completedBy??null,productionSignature:qaProductionSignature({panel,qaRecord:state.record??null}),revision,restoreEpoch,eligible:state.eligible,blockedReason:state.blockedReason,effects:{recordsRemoved:1,waitingLoadIds:waiting.map(load=>load.id),emptyWaitingLoadIds:waiting.filter(load=>load.panelIds.length===1).map(load=>load.id),stockAdjustments:[],cutHistoryPreserved:true}};
 }
 
 function originalCut(store,id){

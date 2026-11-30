@@ -7,6 +7,7 @@ import * as stickerHelpers from '../src/cnc-sticker-review.js';
 import {normalizeChanges,validateChanges,validateOffcutCreations} from '../src/inventory.js';
 import {cncDuplicateKey} from '../src/cnc-input.js';
 import {requireCondition as check} from '../src/security.js';
+import {qaProductionSignature,preparePanelQaExemptions} from '../src/qa-exemptions.js';
 
 const admin={username:'admin',isAdmin:true},operator={username:'cutter',isAdmin:false,tasks:{'factory.cnc':true}},cutAt='2026-11-30T01:00:00Z';
 const panel=(id='bad',extra={})=>({id,status:'completed',jobReference:'Tower',orderNumber:'BATCH 4',sheetNumber:'7',panelNumber:'499',completedAt:cutAt,completedBy:'cutter',stockItemType:'variant',stockItemId:'stock',stockSku:'AL-SHEET',sheetWidth:4000,sheetHeight:1575,totalPanelArea:5,panelAreaScope:'sheet',isRemake:false,isTemplate:false,remakeReason:'',...extra});
@@ -18,6 +19,8 @@ const source=fs.readFileSync(new URL('../src/store.js',import.meta.url),'utf8'),
 assert.ok(start>=0&&end>start);
 const withoutServerFields=value=>{if(!value)return value;const {serverTimestamp,uploadedAt,uploadedBy,completedAt,completedBy,voidedAt,voidedBy,...rest}=value;return rest;};
 const same=(a,b)=>JSON.stringify(withoutServerFields(a))===JSON.stringify(withoutServerFields(b));
+const grant=(target,records=[])=>preparePanelQaExemptions({panels:[target],records,loads:[],dispatches:[]},{action:'grant',reason:'WITH FULL PANEL',panels:[{id:target.id,cutAt:target.completedAt,productionSignature:qaProductionSignature(target),expectedExemptionId:records[0]?.qaExemption?.id||null}]},admin,cutAt).records[0];
+const revoke=(target,record)=>preparePanelQaExemptions({panels:[target],records:[record],loads:[],dispatches:[]},{action:'revoke',reason:'QA required again',panels:[{id:target.id,cutAt:target.completedAt,productionSignature:qaProductionSignature(target),expectedExemptionId:record.qaExemption.id}]},admin,cutAt).records[0];
 
 function fixture(panels=[panel()],records=[]){
  const stock={id:'stock',sku:'AL-SHEET',catalogId:'catalog',color:'Bronze',material:'ACM',thickness:4,width:4000,height:1575,qty:19};
@@ -102,4 +105,38 @@ test('suffix-less cap associations stay protected and ambiguous original stock a
  const cap=panel(),main=panel('main',{panelNumber:'MAIN'}),store=fixture([cap,main]),link={schemaVersion:1,id:'legacy-association',panelId:'bad',mainPanelId:'main',parentReference:'MAIN'};store.docs['qa-assembly-link:bad']=link;store.docs['qa-assembly-link-receipt:'+link.id]={link};assert.equal(deleteIncorrectCncPanel(store,{action:'preview',panelId:'bad'},admin).plan.eligible,false);
  const ambiguous=fixture([panel(),panel('other-sheet',{sheetNumber:'8'})]),origin=ambiguous.mutations.get('original-cut'),changes=JSON.parse(origin.payload);delete changes.find(c=>c.field==='transactions').after.sheetNumber;origin.payload=JSON.stringify(changes);deleteIncorrectCncPanel(ambiguous,request(ambiguous),admin);const archived=ambiguous.docs['cnc-panel-delete-archive:bad'];assert.equal(archived.originalCut.mutationId,'original-cut');assert.equal(archived.originalCut.completion.id,'bad');assert.deepEqual(archived.originalCut.stockTransactionIds,[]);assert.equal(Object.hasOwn(archived,'stockConsumed'),false);
  const failure=fixture(),body=request(failure),before=structuredClone(failure.docs);failure.failWrite('cnc-panel-delete-receipt:'+body.mutationId);assert.throws(()=>deleteIncorrectCncPanel(failure,body,admin),/Simulated persistence failure/);assert.deepEqual(failure.docs,before);assert.equal(failure.audits.length,0);assert.equal(failure.broadcasts.length,0);
+});
+
+test('uninspected exempt remake rows can be archived while their exact exemption records and stock history remain unchanged',()=>{
+ for(const label of ['3444','714','555','1575']){
+  const target=panel('bad',{panelNumber:label,isRemake:true,remakeReason:'Remake'}),record=grant(target),store=fixture([target],[record]),before=structuredClone(store.docs);
+  const {plan}=deleteIncorrectCncPanel(store,{action:'preview',panelId:'bad'},admin);assert.equal(plan.eligible,true);assert.match(plan.productionSignature,/^[a-f0-9]{64}$/);
+  deleteIncorrectCncPanel(store,request(store),admin);assert.deepEqual(store.docs['app:cncPanels'],[]);assert.equal(JSON.stringify(store.docs['qa-checks']),JSON.stringify(before['qa-checks']));assert.deepEqual(store.docs['cnc-panel-delete-archive:bad'].qaRecords,[record]);assert.deepEqual(store.docs['app:variants'],before['app:variants']);assert.deepEqual(store.docs['app:offcuts'],before['app:offcuts']);assert.deepEqual(store.docs['app:transactions'].slice(1),before['app:transactions']);
+ }
+ const target=panel(),record=revoke(target,grant(target)),store=fixture([target],[record]);assert.equal(record.status,'awaiting');assert.deepEqual(record.qaExemptionHistory.map(event=>event.action),['grant','revoke']);deleteIncorrectCncPanel(store,request(store),admin);assert.deepEqual(store.docs['qa-checks'],[record]);assert.deepEqual(store.docs['cnc-panel-delete-archive:bad'].qaRecords,[record]);
+});
+
+test('real inspection/photo/area evidence and explicit assembly references remain protected on exempt rows',()=>{
+ const changes=[r=>r.latest={id:'inspection',status:'approved'},r=>r.history=[{id:'inspection'}],r=>r.photos=['PHOTO'],r=>r.photoAdditions=[{id:'photo'}],r=>r.results={finish:'pass'},r=>r.checkedAt=cutAt,r=>r.qaReset={id:'reset'},r=>r.qaExemption.photo='PHOTO',r=>r.qaExemptionHistory[0].photo='PHOTO',r=>r.qaExemptionHistory.push({action:'inspection'}),r=>r.qaExemption.mainPanelId='actual-main',r=>r.qaExemptionHistory[0].mainPanelId='actual-main'];
+ for(const modify of changes){const target=panel(),record=grant(target);modify(record);const store=fixture([target],[record]),before=structuredClone(store.docs);assert.equal(deleteIncorrectCncPanel(store,{action:'preview',panelId:'bad'},admin).plan.eligible,false);assert.throws(()=>deleteIncorrectCncPanel(store,request(store),admin),error=>error.status===409);assert.deepEqual(store.docs,before);assert.equal(store.writes.length,0);}
+ for(const actualArea of ['saved','scheduled']){const target=panel(),store=fixture([target],[grant(target)]);if(actualArea==='saved')store.docs['qa-panel-area:bad']={value:{method:'manual',areaM2:1}};else store.docs['app:cncPanels'][0].fabricationArea={method:'manual',areaM2:1};assert.equal(deleteIncorrectCncPanel(store,{action:'preview',panelId:'bad'},admin).plan.eligible,false);}
+ const store=fixture([panel()],[grant(panel()),{id:'cap',kind:'panel',qaExemption:{mainPanelId:'bad'}}]);assert.equal(deleteIncorrectCncPanel(store,{action:'preview',panelId:'bad'},admin).plan.eligible,false);
+});
+
+test('grant, revoke and replacement exemption decisions after preview reject even when inventory revision stays unchanged',()=>{
+ const transitions=[{before:null,after:target=>grant(target)},{before:target=>grant(target),after:(target,record)=>revoke(target,record)},{before:target=>grant(target),after:(target,record)=>grant(target,[revoke(target,record)])}];
+ for(const transition of transitions){const target=panel(),record=transition.before?.(target)||null,store=fixture([target],record?[record]:[]),body=request(store);store.docs['qa-checks']=[transition.after(target,record)];const before=structuredClone(store.docs);assert.equal(deleteIncorrectCncPanel(store,{action:'preview',panelId:'bad'},admin).plan.eligible,true);assert.equal(store.docs.revision,body.revision);assert.throws(()=>deleteIncorrectCncPanel(store,body,admin),error=>error.status===409&&/selected cut record changed/.test(error.message));assert.deepEqual(store.docs,before);assert.equal(store.writes.length,0);}
+});
+
+test('the deletion proof is canonical and bound only to the selected panel and its raw QA record',()=>{
+ const target=panel(),record=grant(target),store=fixture([target],[record]),first=deleteIncorrectCncPanel(store,{action:'preview',panelId:'bad'},admin).plan.productionSignature;
+ assert.equal(first,qaProductionSignature({panel:target,qaRecord:record}));assert.notEqual(first,qaProductionSignature(target));
+ const reverse=value=>Array.isArray(value)?value.map(reverse):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).reverse().map(([key,item])=>[key,reverse(item)])):value;
+ store.docs['qa-checks']=[reverse(record),{id:'unrelated',kind:'panel',status:'approved',latest:{id:'other-check'}}];assert.equal(deleteIncorrectCncPanel(store,{action:'preview',panelId:'bad'},admin).plan.productionSignature,first);deleteIncorrectCncPanel(store,request(store),admin);assert.equal(store.docs['qa-checks'][1].latest.id,'other-check');
+});
+
+test('old pending panel-only proofs require re-preview while previously committed receipts still replay without writes',()=>{
+ const target=panel(),store=fixture([target]),old={...request(store),productionSignature:qaProductionSignature(target)};assert.throws(()=>deleteIncorrectCncPanel(store,old,admin),error=>error.status===409);assert.equal(store.writes.length,0);
+ const result={ok:true,deletedPanelId:'bad',revision:11,summary:{panelId:'bad',panelNumber:'499',stockAdjustments:[]}},fingerprint=JSON.stringify({panelId:old.panelId,reason:old.reason.trim(),expectedPanelNumber:old.expectedPanelNumber,expectedCompletedAt:old.expectedCompletedAt,productionSignature:old.productionSignature,revision:old.revision,restoreEpoch:old.restoreEpoch});
+ store.docs['cnc-panel-delete-receipt:'+old.mutationId]={by:admin.username,at:cutAt,fingerprint,result};store.docs['app:cncPanels']=[];const before=structuredClone(store.docs);assert.deepEqual(deleteIncorrectCncPanel(store,old,admin),{...result,idempotent:true});assert.deepEqual(store.docs,before);assert.equal(store.writes.length,0);
 });
