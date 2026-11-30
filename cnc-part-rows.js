@@ -44,6 +44,30 @@
     const unique=candidates.length===1&&typeof candidates[0].id==='string'&&candidates[0].id.trim()!==''&&counts.get(candidates[0].id)===1;
     return {state:unique?'unique':candidates.length?'ambiguous':'missing',count:candidates.length};
   }
+  // Warning context only: include current PDF identities before stock/area review.
+  // The import planner remains responsible for saving or replacing real records.
+  function importParentContext(contextPanels,pages,{project='',replacePendingIds=[]}={}){
+    const saved=Array.isArray(contextPanels)?contextPanels:[],drafts=[];
+    const validScope=value=>typeof value==='string'&&!!value.trim()&&!controls.test(value);
+    const identity=panel=>JSON.stringify([panel.jobReference??panel.project,panel.orderNumber,panel.sheetNumber,panel.panelNumber??panel.reference].map(normal));
+    if(validScope(project))for(const [pageIndex,page] of (Array.isArray(pages)?pages:[]).entries()){
+      if(!page||!validScope(page.orderNumber)||!validScope(text(page.sheetNumber)))continue;
+      const quantity=Number(page.quantity??1);
+      if(!Number.isSafeInteger(quantity)||quantity<1||quantity>1000)continue;
+      const parts=Array.isArray(page.partRows)?page.partRows:split(page.panelNumbers).map((value,index)=>({value,key:page.draftKeys?.[index]}));
+      for(let copy=0;copy<quantity;copy++)for(const [partIndex,entry] of parts.entries()){
+        const part=typeof entry==='string'?{value:entry}:entry;
+        if(!part)continue;
+        const raw=text(part.value),reference=raw.trim();
+        if(!reference||reference.length>200||controls.test(raw)||/[,\r\n]/.test(raw)||classify(reference).kind!=='main'||part.expectedCap===true)continue;
+        const sheetNumber=text(page.sheetNumber).trim(),key=part.key??page.draftKeys?.[partIndex]??partIndex;
+        drafts.push({id:'draft:parent:'+JSON.stringify([page.reviewKey??page.page??pageIndex,key,copy]),jobReference:project,orderNumber:page.orderNumber,sheetNumber:copy?sheetNumber+'.'+(copy+1):sheetNumber,panelNumber:reference,status:'pending'});
+      }
+    }
+    const countBy=(rows,key)=>{const counts=new Map();for(const row of rows){const value=key(row);counts.set(value,(counts.get(value)||0)+1);}return counts;};
+    const savedIds=countBy(saved.filter(Boolean),panel=>panel.id),savedKeys=countBy(saved.filter(Boolean),identity),draftKeys=countBy(drafts,identity),replacements=new Set(Array.isArray(replacePendingIds)?replacePendingIds:[]);
+    return saved.filter(panel=>!panel||!(panel.status==='pending'&&typeof panel.id==='string'&&replacements.has(panel.id)&&savedIds.get(panel.id)===1&&savedKeys.get(identity(panel))===1&&draftKeys.get(identity(panel))===1)).concat(drafts);
+  }
   function inspect(valueOrRows,options={}){
     const rows=Array.isArray(valueOrRows)?valueOrRows:split(valueOrRows).map(value=>({value,expectedCap:false}));
     const maxParts=Number.isSafeInteger(options.maxParts)&&options.maxParts>0?options.maxParts:500,maxLength=Number.isSafeInteger(options.maxLength)&&options.maxLength>0?options.maxLength:200;
@@ -121,6 +145,6 @@
       analysis.issues.filter(issue=>issue.index===undefined).map((issue,index)=>h('p',{key:issue.code+':'+index,role:'alert',className:'text-sm text-red-700'},issue.message))
     );
   }
-  const api={split,serialize,classify,reconcile,partRows,parentMatches,inspect,Editor};
+  const api={split,serialize,classify,reconcile,partRows,parentMatches,importParentContext,inspect,Editor};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.PanelStockCncPartRows=api;
 })(typeof window==='object'?window:globalThis);
