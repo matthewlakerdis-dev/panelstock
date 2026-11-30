@@ -1,5 +1,6 @@
 import {isQaComponent} from './qa-assemblies.js';
 import {readCncStickerContext} from './cnc-sticker-review.js';
+import {cncFabricationAreaFor} from './cnc-fabrication-area.js';
 import {requireCondition as check} from './security.js';
 const stickerContext=Symbol('server-validated-cnc-sticker');
 const numeric=value=>(typeof value==='number'||typeof value==='string'&&value.trim()!=='')&&Number.isFinite(Number(value));
@@ -25,6 +26,7 @@ export function panelAreaFor(panel,record,saved){
   if(saved?.value===null&&typeof saved.resetId==='string'&&saved.resetId)return null;
   const value=saved?.cutAt===(panel?.completedAt||null)?saved.value:record?.latest?.panelArea;
   if(value){try{return normalizePanelArea(value);}catch{return null;}}
+  const scheduled=cncFabricationAreaFor(panel);if(scheduled)return scheduled;
   const sticker=saved?.[stickerContext];
   if(sticker?.role==='main')return {method:'manual',areaM2:sticker.areaM2};
   if(sticker?.role==='cap')return null;

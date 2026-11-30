@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {requireCondition as check} from './security.js';
 import {normalizeCncInput} from './cnc-input.js';
 import {activePanelQaExemption,qaProductionSignature} from './qa-exemptions.js';
+import {validateCncFabricationAreaMutation} from './cnc-fabrication-area.js';
 
 const control=/[\u0000-\u001f\u007f]/,REVIEW='cnc-sticker-review:',INVALID='cnc-sticker-invalidated:';
 const text=(value,max=200,empty=false)=>typeof value==='string'&&value===value.trim()&&value.length<=max&&(empty||value.length>0)&&!control.test(value);
@@ -90,7 +91,7 @@ function recordEligible(record){
 // The caller commits them in the existing stock/CNC transaction.
 export function prepareCncStickerMutation(store,changes,actor,now,mutationId){
   const relevant=changes.some(change=>change.field==='cncPanels'&&(change.before?.sticker||change.after?.sticker)||change.field==='transactions'&&!change.before&&change.after?.source==='cnc-stickers');
-  if(!relevant)return {reviewDocuments:[],records:null,qaChanged:false,audits:[]};
+  if(!relevant){validateCncFabricationAreaMutation(store,changes,actor);return {reviewDocuments:[],records:null,qaChanged:false,audits:[]};}
   const panels=store.read('app:cncPanels',[]),records=store.read('qa-checks',[]),loads=store.read('panel-dispatch-loads',[]),dispatches=store.read('qa-dispatches',[]);
   check([panels,records,loads,dispatches].every(Array.isArray),'Refresh production history before using sticker assignments',409);
   const before=new Map(),counts=new Map();for(const panel of panels){before.set(panel.id,panel);counts.set(panel.id,(counts.get(panel.id)||0)+1);}
@@ -179,6 +180,7 @@ export function prepareCncStickerMutation(store,changes,actor,now,mutationId){
   }
   const nextRecords=qaChanged?[...records.map(record=>patches.get(record.id)||record),...[...patches.values()].filter(record=>!qaById.has(record.id))]:records;
   if(grants.length)reviewDocuments.push({key:'cnc-sticker-cut:'+mutationId,value:{schemaVersion:1,mutationId,at:now,by:actor.username,grants}});
+  validateCncFabricationAreaMutation(store,changes,actor,reviewDocuments);
   return {reviewDocuments,records:nextRecords,qaChanged,audits};
 }
 

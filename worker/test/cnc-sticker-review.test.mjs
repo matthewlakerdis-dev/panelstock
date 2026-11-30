@@ -165,6 +165,51 @@ test('one completed cap locks its old sticker assembly against changes to a pend
  }
 });
 
+test('a manually scheduled actual area without stickers survives cutting and lost-response retries without changing the sheet total or QA history',()=>{
+ const store=fixture(),review=reviewedSchedule(),{sticker,...plain}=review.main;
+ plain.fabricationArea={method:'manual',areaM2:1.7654321};
+ const body=mutation([change(plain),change(review.changes.at(-1).after,null,'transactions')]);
+ store.mutate(body,admin);const scheduled=structuredClone(store.docs),writes=store.writes.length;
+ assert.equal(store.mutate(body,admin).body.duplicate,true);assert.deepEqual(store.docs,scheduled);assert.equal(store.writes.length,writes);
+ cut(store,'main');const main=store.docs['app:cncPanels'][0];
+ assert.deepEqual(main.fabricationArea,plain.fabricationArea);assert.equal(main.totalPanelArea,2.75);assert.equal(main.panelAreaScope,'sheet');assert.equal(panelAreaFor(main,null,null).areaM2,1.7654321);
+ assert.deepEqual(store.docs['qa-checks'],[]);assert.equal(store.writes.some(key=>key.startsWith('qa-panel-area:')),false);
+});
+
+test('actual-area pending edits and clears preserve the printed review; cutting cannot silently alter the area',()=>{
+ const store=fixture(),{review}=schedule(store),receipt=structuredClone(store.docs['cnc-sticker-review:'+review.reviewId]),before=store.docs['app:cncPanels'].find(row=>row.id==='main');
+ const editActivity={id:'manual-actual-area-review',type:'cnc',source:'cnc-edit',panelRecordIds:['main'],desc:'Review actual panel area',qty:'',timestamp:now};
+ store.mutate(mutation([change({...before,fabricationArea:{method:'manual',areaM2:1.6}},before),change(editActivity,null,'transactions')]),admin);
+ assert.deepEqual(store.docs['cnc-sticker-review:'+review.reviewId],receipt);assert.equal(store.docs['app:cncPanels'].find(row=>row.id==='main').sticker.areaM2,1.234);assert.deepEqual(store.docs['qa-checks'],[]);
+ const withArea=store.docs['app:cncPanels'].find(row=>row.id==='main'),snapshot=structuredClone(store.docs);
+ assert.throws(()=>store.mutate(mutation([change({...withArea,status:'completed',fabricationArea:{method:'manual',areaM2:1.8}},withArea),change({...editActivity,id:'attempt-area-at-cut'},null,'transactions')]),admin),error=>error.status===409);
+ assert.deepEqual(store.docs,snapshot);
+ store.mutate(mutation([change({...withArea,fabricationArea:null},withArea),change({...editActivity,id:'clear-actual-area'},null,'transactions')]),admin);
+ const cleared=store.docs['app:cncPanels'].find(row=>row.id==='main');assert.equal(panelAreaFor(cleared,null,areaHelpers.readPanelAreaWithSticker(store,cleared)).areaM2,1.234);
+ assert.deepEqual(store.docs['cnc-sticker-review:'+review.reviewId],receipt);
+});
+
+test('a new reviewed sticker keeps its printed value when actual area is overridden, while a cap area rejects the entire atomic schedule',()=>{
+ const store=fixture(),review=reviewedSchedule();review.main.fabricationArea={method:'manual',areaM2:1.9};
+ schedule(store,review);const receipt=structuredClone(store.docs['cnc-sticker-review:'+review.reviewId]);
+ assert.equal(receipt.labels[0].areaM2,1.234);assert.equal(receipt.bindings.main.areaM2,1.234);assert.equal(store.docs['app:cncPanels'].find(row=>row.id==='main').sticker.areaM2,1.234);
+ cut(store,'main');cut(store,'cap');const main=store.docs['app:cncPanels'].find(row=>row.id==='main'),cap=store.docs['app:cncPanels'].find(row=>row.id==='cap');
+ assert.equal(panelAreaFor(main,null,areaHelpers.readPanelAreaWithSticker(store,main)).areaM2,1.9);assert.equal(panelAreaFor(cap,null,areaHelpers.readPanelAreaWithSticker(store,cap)),null);
+ assert.deepEqual(store.docs['cnc-sticker-review:'+review.reviewId],receipt);
+ const approved={id:'main',kind:'panel',status:'approved',latest:{id:'actual-main-qa',status:'approved',checkedAt:new Date(Math.max(Date.parse(main.completedAt),Date.parse(cap.completedAt))+1).toISOString()},history:[]};
+ const rows=fabricationProductionReportRows([main,cap],[approved,...store.docs['qa-checks']],areaHelpers.readPanelAreas(store));assert.equal(rows.length,1);assert.equal(rows[0].areaM2,1.9);
+ const bad=fixture(),badReview=reviewedSchedule();badReview.main.fabricationArea={method:'manual',areaM2:1.9};badReview.cap.fabricationArea={method:'manual',areaM2:0.1};
+ assert.throws(()=>bad.mutate(mutation(badReview.changes),admin),error=>error.status===409&&/Caps/.test(error.message));assert.deepEqual(bad.docs['app:cncPanels'],[]);assert.equal(bad.writes.length,0);assert.equal(bad.audits.length,0);assert.equal(bad.mutations.size,0);
+});
+
+test('an existing suffix-less cap association cannot receive actual area through the no-sticker scheduling path',()=>{
+ const main=panel('main',{pdfRevision:undefined,pdfPage:undefined}),cap=panel('cap',{panelNumber:'Legacy included cap',sheetNumber:'2',pdfRevision:undefined,pdfPage:undefined}),store=fixture([main,cap]),link={schemaVersion:1,id:'existing-manual-cap-link',panelId:'cap',mainPanelId:'main',parentReference:main.panelNumber};
+ store.docs['qa-assembly-link:cap']=link;store.docs['qa-assembly-link-receipt:'+link.id]={link};
+ const before=structuredClone(store.docs),activity={id:'attempt-linked-cap-area',type:'cnc',source:'cnc-edit',panelRecordIds:['cap'],desc:'Attempt cap area',qty:'',timestamp:now};
+ assert.throws(()=>store.mutate(mutation([change({...cap,fabricationArea:{method:'manual',areaM2:0.2}},cap),change(activity,null,'transactions')]),admin),error=>error.status===409&&/Caps/.test(error.message));
+ assert.deepEqual(store.docs,before);assert.equal(store.writes.length,0);assert.equal(store.audits.length,0);
+});
+
 test('deleting one pending cap requires clearing the remaining assembly atomically and permanently invalidates every old assignment',()=>{
  const review=reviewedSchedule(),right=panel('cap-right',{sheetNumber:'3',panelNumber:'C1F-1 EP-R',sticker:{reviewId:review.reviewId,labelId:'label-cap-right',role:'cap',mainPanelId:'main'}});review.activity.stickerReview.labels[0].caps.push({labelId:'label-cap-right',reference:'C1F-1 EP-R',side:'R',parentReference:'C1F-1',evidence:'end-plate-label'});review.activity.stickerReview.mappings.push({panelId:right.id,labelId:'label-cap-right',role:'cap',mainPanelId:'main'});review.activity.panelRecordIds.push(right.id);review.changes[3].after.panelRecordIds.push(right.id);review.changes.splice(2,0,change(right));const store=fixture();schedule(store,review);const oldRows=structuredClone(store.docs['app:cncPanels']),cap=oldRows.find(row=>row.id==='cap'),remove={id:'remove-reviewed-cap',type:'cnc',source:'cnc-remove',panelRecordIds:['cap'],removalScope:{kind:'panel',jobReference:scope.project,orderNumber:scope.orderNumber,sheetNumber:cap.sheetNumber,panelRecordId:'cap'},desc:'Remove an uncut cap from the schedule',qty:'',timestamp:now},saved=structuredClone(store.docs),counts=[store.writes.length,store.audits.length,store.broadcasts.length];assert.throws(()=>store.mutate(mutation([change(null,cap),change(remove,null,'transactions')]),admin),error=>error.status===409);assert.deepEqual(store.docs,saved);assert.deepEqual([store.writes.length,store.audits.length,store.broadcasts.length],counts);
  const remaining=oldRows.filter(row=>row.id!=='cap'),clears=remaining.map(before=>{const {sticker,...after}=before;return change(after,before);}),edit={id:'clear-rest-of-reviewed-assembly',type:'cnc',source:'cnc-edit',panelRecordIds:remaining.map(row=>row.id),desc:'Clear the old linked sticker assignments',qty:'',timestamp:now};store.mutate(mutation([change(null,cap),...clears,change(remove,null,'transactions'),change(edit,null,'transactions')]),admin);assert.deepEqual(store.docs['app:cncPanels'].map(row=>row.id).sort(),['cap-right','main']);assert.ok(store.docs['app:cncPanels'].every(row=>!row.sticker));for(const old of oldRows)assert.ok(store.docs['cnc-sticker-invalidated:'+review.reviewId+':'+old.id]);assert.deepEqual(store.docs['qa-checks'],[]);assert.equal(store.docs['app:variants'][0].qty,50);assert.deepEqual(store.docs['cnc-sticker-review:'+review.reviewId],saved['cnc-sticker-review:'+review.reviewId]);
