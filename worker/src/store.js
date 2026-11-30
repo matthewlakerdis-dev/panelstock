@@ -7,6 +7,7 @@ import {previewPanelAreaReset,resetPanelAreas,readPanelAreaResetBackup} from './
 import {qaOrderReset} from './qa-order-reset.js';
 import {panelQaApplies,assertPanelQaResetToken,inspectionResetFields,inspectionHistoryForReset} from './qa-panel-reset.js';
 import {correctCompletedPanelId} from './cnc-panel-id-correction.js';
+import {deleteIncorrectCncPanel,assertNoArchivedCncPanelIds} from './cnc-panel-delete.js';
 import {orderIdReupload,stageCncOrderIdAnalysis as stageOrderIdAnalysis} from './cnc-order-id-reupload.js';
 import {importPanelAreas} from './qa-panel-area-import.js';
 import {panelAreaFields,panelAreaFor,preparePanelArea,commitPanelArea,readPanelAreas,readPanelAreaWithSticker} from './qa-panel-area.js';
@@ -594,7 +595,7 @@ export class InventoryStore extends DurableObject {
     return key==='app:cncPanels'?attestQaAssemblyPanels(this,value):value;
   }
   write(key,value) {
-    if(key==='app:cncPanels')preserveQaAssemblyIdLinks(this,this.read(key,[]),value);
+    if(key==='app:cncPanels'){assertNoArchivedCncPanelIds(this,value);preserveQaAssemblyIdLinks(this,this.read(key,[]),value);}
     if(['schedule','schedule-settings','schedule-vehicles','orders','projects','order-projects','users'].includes(key))this.scheduleUpdateToken=null;
     if(key==='workshop-stock'||key.startsWith('backup:'))return this.ctx.storage.transactionSync(()=>writeJsonDocument(this.sql,key,value));
     const raw=JSON.stringify(value);
@@ -994,6 +995,7 @@ export class InventoryStore extends DurableObject {
       if(path==='/cnc/undo-completion'&&method==='POST')return ok(undoCncCompletion(this,body,actor));
       if(path==='/cnc/stickers/context'&&method==='GET')return ok(cncStickerContext(this,actor));
       if(path==='/cnc/panel-id'&&method==='POST')return ok(correctCompletedPanelId(this,body,actor));
+      if(path==='/cnc/panel-delete'&&method==='POST')return ok(deleteIncorrectCncPanel(this,body,actor));
       if(path==='/cnc/order-id-reupload'&&method==='POST')return ok(orderIdReupload(this,body,actor));
       if(path==='/mutations' && method==='POST') {this.requireMutationTasks(actor,body.changes);return this.mutate(body,actor);}
       if(path==='/dispatch' && method==='GET') return ok({ok:true,entries:dispatchQueue(this,actor),...this.dispatchDefaults(),canReverseDispatch:actor.isAdmin===true,canFinalQa:actor.isAdmin===true||actor.tasks?.['factory.qa']===true});

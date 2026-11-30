@@ -3,6 +3,7 @@ import {requireCondition as check} from './security.js';
 import {normalizeCncInput} from './cnc-input.js';
 import {activePanelQaExemption,qaProductionSignature} from './qa-exemptions.js';
 import {validateCncFabricationAreaMutation} from './cnc-fabrication-area.js';
+import {assertCncPanelDeleteMutation} from './cnc-panel-delete.js';
 
 const control=/[\u0000-\u001f\u007f]/,REVIEW='cnc-sticker-review:',INVALID='cnc-sticker-invalidated:';
 const text=(value,max=200,empty=false)=>typeof value==='string'&&value===value.trim()&&value.length<=max&&(empty||value.length>0)&&!control.test(value);
@@ -90,6 +91,7 @@ function recordEligible(record){
 // review/invalidation documents and genuine cap exemptions at the actual cut.
 // The caller commits them in the existing stock/CNC transaction.
 export function prepareCncStickerMutation(store,changes,actor,now,mutationId){
+  assertCncPanelDeleteMutation(store,changes);
   const relevant=changes.some(change=>change.field==='cncPanels'&&(change.before?.sticker||change.after?.sticker)||change.field==='transactions'&&!change.before&&change.after?.source==='cnc-stickers');
   if(!relevant){validateCncFabricationAreaMutation(store,changes,actor);return {reviewDocuments:[],records:null,qaChanged:false,audits:[]};}
   const panels=store.read('app:cncPanels',[]),records=store.read('qa-checks',[]),loads=store.read('panel-dispatch-loads',[]),dispatches=store.read('qa-dispatches',[]);
