@@ -33,11 +33,15 @@
     });
   }
   function partRows(value,rowKeys=[],createKey=nextKey){return reconcile([],value,rowKeys,createKey);}
+  function completeScope(scope){
+    return !!scope&&[scope.project??scope.jobReference,scope.orderNumber].every(value=>typeof value==='string'&&!!value.trim()&&!controls.test(value));
+  }
   function sameScope(panel,scope){
     if(!scope)return true;
     return normal(panel.jobReference??panel.project)===normal(scope.project??scope.jobReference)&&normal(panel.orderNumber)===normal(scope.orderNumber);
   }
   function parentMatches(reference,{contextPanels,scope,recordId}={}){
+    if(scope&&!completeScope(scope))return {state:'unverified',count:0};
     if(!Array.isArray(contextPanels))return {state:'unverified',count:0};
     const candidates=contextPanels.filter(panel=>panel&&panel.id!==recordId&&sameScope(panel,scope)&&normal(panel.panelNumber??panel.reference)===normal(reference)&&classify(panel.panelNumber??panel.reference).kind==='main');
     const counts=new Map();for(const panel of contextPanels)if(panel&&typeof panel.id==='string')counts.set(panel.id,(counts.get(panel.id)||0)+1);
@@ -181,6 +185,7 @@
         h('div',{className:'mt-2 flex flex-wrap items-center gap-2'},h('span',{className:'rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700'},item.label),item.kind==='cap'&&h('span',{className:'text-xs text-slate-500'},'Main ID: '+item.parentReference),item.parent?.state==='unique'&&h('span',{className:'text-xs text-slate-500'},'1 matching main panel')),
         typeof onAreaChange==='function'&&item.kind==='main'&&row.expectedCap!==true&&!item.issues.some(issue=>issue.severity==='error')&&h('div',{className:'mt-3'},h('label',{className:'block text-xs font-semibold text-slate-600'},'Panel m²',h('input',{type:'number',min:0.00000001,max:99999,step:'any',inputMode:'decimal',value:areaValues?.[row.key]?.raw??'',disabled,'aria-label':label+' panel m² '+item.reference,'aria-invalid':areaValues?.[row.key]?.error?'true':'false',placeholder:'Enter m² or attach stickers',className:inputClass+' mt-1',onChange:event=>{if(!disabled)onAreaChange(row.key,event.target.value);}})),h('p',{className:'mt-1 text-xs text-slate-500'},'Include this panel’s caps, if any.'),areaValues?.[row.key]?.stickerM2!=null&&h('div',{className:'mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500'},h('span',null,'Sticker: '+areaValues[row.key].stickerM2+' m²'),typeof onAreaReset==='function'&&Number(areaValues[row.key].raw)!==areaValues[row.key].stickerM2&&h('button',{type:'button',disabled,className:'font-semibold text-cyan-800',onClick:()=>{if(!disabled)onAreaReset(row.key);}},'Use sticker m²')),areaValues?.[row.key]?.error&&h('p',{role:'alert',className:'mt-1 text-xs text-red-700'},areaValues[row.key].error)),
         typeof onAreaChange==='function'&&item.kind==='cap'&&h('p',{className:'mt-2 text-xs text-slate-600'},'Area included with '+item.parentReference+'; no separate cap m².'),
+        item.kind==='cap'&&item.parent?.state==='unverified'&&scope&&!completeScope(scope)&&h('p',{className:'mt-1 text-xs text-slate-500'},'Select a project and order to check the main-panel link.'),
         item.issues.map((issue,i)=>h('p',{key:issue.code+':'+i,role:issue.severity==='error'?'alert':'status',className:issue.severity==='error'?'mt-1 text-xs text-red-700':'mt-1 text-xs text-amber-900'},issue.message))
       );}),
       multiple&&h('div',{className:'flex flex-wrap items-center gap-2'},h('button',{type:'button',disabled,onClick:add,className:'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-cyan-800 disabled:opacity-50'},'+ Add part'),h('span',{className:'text-xs text-slate-500'},'Paste a list into any ID field.')),

@@ -31,9 +31,19 @@ def _row_value(words, label, max_x=None):
     return " ".join(word["text"] for word in sorted(values, key=lambda word: word["x0"])).strip()
 
 
-def _sheet_rects(page):
+def _sheet_rects(page, sheet_width=0, sheet_height=0):
     # Portrait offcuts can be narrower than a quarter of the PDF page.
-    return [r for r in page.rects if r.get("stroke") and r["width"] > page.width * .15 and r["height"] > page.height * .15]
+    rectangles = [r for r in page.rects if r.get("stroke")
+                  and all(math.isfinite(r[axis]) and r[axis] > 0 for axis in ("width", "height"))]
+    normal = [r for r in rectangles if r["width"] > page.width * .15 and r["height"] > page.height * .15]
+    if normal or not all(math.isfinite(value) and value > 0 for value in (sheet_width, sheet_height)):
+        return normal
+    # A thin offcut can be shorter than the page-height threshold. Accept it
+    # only when one axis is substantial and the printed stock size proves its
+    # aspect ratio; the existing mismatch/offcut guards retain their tolerance.
+    return [r for r in rectangles
+            if (r["width"] > page.width * .15 or r["height"] > page.height * .15)
+            and _sheet_axis_dimensions(r, sheet_width, sheet_height) is not None]
 
 
 def _sheet_axis_dimensions(sheet, sheet_width, sheet_height):
@@ -199,7 +209,7 @@ def _separator_cuts(page, sheet, sheet_width, sheet_height):
 
 
 def _offcuts(page, sheet_width, sheet_height, cut_edge_allowance=DEFAULT_CUT_EDGE_ALLOWANCE_MM, minimum_offcut_size=DEFAULT_MINIMUM_OFFCUT_SIZE_MM):
-    candidates = _sheet_rects(page)
+    candidates = _sheet_rects(page, sheet_width, sheet_height)
     if not candidates or not (sheet_width > 0 and sheet_height > 0):
         return []
     sheet = max(candidates, key=lambda r: r["width"] * r["height"])
@@ -392,12 +402,72 @@ def _offcut_annotation_words(words, baselines):
     return ignored
 
 
+def _remake_annotation_words(words, baselines):
+    """Ignore shorthand only inside a complete local REMAKE/date annotation.
+
+    A numeric ID remains an ID elsewhere, including the same value on another
+    baseline. Follow the actual writing direction so rotated notes obey the
+    same font, spacing and complete-row checks as upright notes.
+    """
+    ignored = set()
+    alias = r"\d+(?:[.-]\d+)+\s+[LRBT]"
+    alias_row = re.compile(alias + r"(?:\s*,\s*" + alias + r")*", re.I)
+    date = re.compile(r"(?:0?[1-9]|[12]\d|3[01])[-/.](?:0?[1-9]|1[0-2])[-/.]\d{4}")
+    for index, word in enumerate(words):
+        if _word_text(word).upper().rstrip(":") != "REMAKE" or baselines[index] is None:
+            continue
+        dx, dy, level, header_start, end, height = baselines[index]
+        if not math.isfinite(height) or height <= 0:
+            continue
+        style = (word.get("chars") or [{}])[0]
+        nearby = []
+        matching_style = set()
+        for other, baseline in enumerate(baselines):
+            if other == index or baseline is None:
+                continue
+            ox, oy, other_level, start, other_end, other_height = baseline
+            other_style = (words[other].get("chars") or [{}])[0]
+            if dx * ox + dy * oy > .9999:
+                nearby.append((other_level, start, other_end, other))
+                if (abs(other_height - height) <= height * .2
+                        and style.get("fontname") == other_style.get("fontname")
+                        and style.get("non_stroking_color") == other_style.get("non_stroking_color")):
+                    matching_style.add(other)
+        following = sorted((start, other_end, other) for other_level, start, other_end, other in nearby
+                           if abs(other_level - level) <= .2 and -.01 <= start - end <= height * 2)
+        if (not following or following[0][2] not in matching_style
+                or not date.fullmatch(_word_text(words[following[0][2]]))):
+            continue
+        _, header_end, date_index = following[0]
+        centre = (header_start + header_end) / 2
+        selected, current_level = {index, date_index}, level
+        for _ in range(6):
+            below = [(other_level, start, other_end, other) for other_level, start, other_end, other in nearby
+                     if height * .8 <= current_level - other_level <= height * 1.6
+                     and start >= header_start - height * 2 and other_end <= header_end + height * 2]
+            if not below:
+                break
+            next_level = max(item[0] for item in below)
+            row = sorted((start, other_end, other) for other_level, start, other_end, other in below
+                         if abs(other_level - next_level) <= .2)
+            if (any(other not in matching_style for _, _, other in row)
+                    or abs((row[0][0] + row[-1][1]) / 2 - centre) > height * 1.5
+                    or any(not -.01 <= right[0] - left[1] <= height * 2 for left, right in zip(row, row[1:]))
+                    or not alias_row.fullmatch(" ".join(_word_text(words[other]) for _, _, other in row))):
+                break
+            selected.update(other for _, _, other in row)
+            current_level = next_level
+        if len(selected) > 2:
+            ignored.update(selected)
+    return ignored
+
+
 def _panel_ids(words):
     baselines = [_word_baseline(word) for word in words]
-    offcut_annotations = _offcut_annotation_words(words, baselines)
+    annotations = _offcut_annotation_words(words, baselines) | _remake_annotation_words(words, baselines)
     panel_ids, seen = [], set()
     for index, word in enumerate(words):
-        if index in offcut_annotations:
+        if index in annotations:
             continue
         panel_id = _panel_id(word)
         baseline = baselines[index]
@@ -447,7 +517,7 @@ def analyse_cnc_pdf(payload, cut_edge_allowance=DEFAULT_CUT_EDGE_ALLOWANCE_MM, m
                 centre = (anchor["top"] + anchor["bottom"]) / 2
                 values = [word for word in words if word["x0"] > anchor["x1"] and abs((word["top"] + word["bottom"]) / 2 - centre) < 10 and re.fullmatch(r"\d+", word["text"])]
                 sheet_number = values[-1]["text"] if values else ""
-            sheet_rects = _sheet_rects(page)
+            sheet_rects = _sheet_rects(page, sheet_width, sheet_height)
             panel_ids = []
             if sheet_rects:
                 rect = max(sheet_rects, key=lambda r: r["width"] * r["height"])
