@@ -1,3 +1,4 @@
+import {panelProgressClient} from '../generated/panel-progress-client.js';
 import {ADMIN_REPORT_IDS,buildAdminReport,productionAreaPdfFilename,supportsAdminReportPdf} from './admin-reports.js';
 import {trackerExportFailure} from './tracker-export-diagnostics.js';
 import {runScheduledDatabaseMonitor} from './database-usage-monitor.js';
@@ -124,6 +125,8 @@ export default {
     if(request.method==='GET' && (['/toolbox','/toolbox/','/safety','/swms','/sds'].includes(url.pathname)||(url.hostname==='safety.panelstockhq.com'&&url.pathname==='/')))return new Response(buildToolboxPage(),{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; font-src 'self' blob:; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"}});
     const store=env.INVENTORY.getByName(env.SITE_ID||'panelstock');
     try {
+      if(request.method==='GET'&&url.pathname==='/panel-progress/client.js')return new Response(panelProgressClient,{headers:{'Content-Type':'application/javascript; charset=utf-8','Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'}});
+      if(request.method==='GET'&&['/panel-progress','/panel-progress/'].includes(url.pathname))return new Response(null,{status:302,headers:{Location:env.SITE_ID==='panelstock'?'https://web.panelstockhq.com/?page=panel-progress':'/?page=panel-progress','Cache-Control':'no-store'}});
       if(env.GATE_COMPONENTS_ENABLED==='true'&&request.method==='GET'&&url.pathname.startsWith('/gate-progress')){
         const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow'};
         if(['/gate-progress','/gate-progress/'].includes(url.pathname))return new Response(null,{status:302,headers:{...headers,Location:env.SITE_ID==='panelstock'?'https://web.panelstockhq.com/?page=gate-progress':'/?page=gate-progress'}});

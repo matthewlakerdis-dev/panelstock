@@ -187,3 +187,25 @@ the order sheet plus the newly added PDF pages and retains creator CC. A teammat
 can finalize only their own added PDFs, not another user's original submission or
 attachments. Other order types and full requester/manager uploads keep their
 existing permissions. Release the Worker API before the companion web controls.
+
+
+**Work → Panel Progress** uses the same expandable overview as Gate Progress for
+Panel Site Orders: project → order/location → CNC sheet → individual panel.
+Drawing, scheduled production, toolpath, routing, fabrication/QA, powder coating,
+final QA, dispatch and delivery come from existing records. No second panel or QA
+register is created. Unknown CNC links and ambiguous identities remain pending.
+Main-panel/end-cap QA and recut replacements use the existing production rules.
+
+Order viewers can read progress and download the order PDF. Order managers can
+change Drawn through the existing version-checked endpoint. QA access is required
+for inspection history/photos; the existing administrator restriction on Panel QA
+PDF overviews is retained. CNC, QA and Dispatch buttons open their existing Work
+screens with the signed-in account. Full signed Site Order receipts confirm
+panel delivery; partial receipts never guess individual panel identities.
+
+The view checks for changes every five seconds while visible, retains expansion
+and scroll, pauses for dialogs/search edits and ignores late account/navigation
+responses. Status reads use the evidence-free QA metadata reader; inspection
+photos are requested only when an authorized user opens an item. Deploy this
+Worker before the companion native desktop page. Release verification checks
+exact public client content and unauthenticated data rejection without test orders.
