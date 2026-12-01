@@ -5,7 +5,7 @@ const os=require('node:os');
 const path=require('node:path');
 const {pathToFileURL}=require('node:url');
 const {createHash}=require('node:crypto');
-const {parsePage,extractPdf}=require('../cnc-sticker-parser.js');
+const {parsePage,extractPdf,parseAreaPage,extractAreasPdf}=require('../cnc-sticker-parser.js');
 
 const drawing=({reference='P7-8b',area='0.859',project='Sample project',order='BATCH 2',date='-',sides=['L','R']}={})=>[
   'DRAFTING QA','ORDER:',order,'PANEL','ID:',reference,'DATE:',date,'m2:',area,
@@ -148,4 +148,93 @@ test('a readable PDF retains blocked pages for review and repeated main labels c
 test('a browser without CommonJS receives the documented global API',()=>{
   const vm=require('node:vm'),context={};vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../cnc-sticker-parser.js'),'utf8'),context);
   assert.equal(typeof context.PanelStockCncStickerParser.parsePage,'function');assert.equal(typeof context.PanelStockCncStickerParser.extractPdf,'function');
+});
+
+test('area-only parsing accepts a valid main total independently of malformed or repeated cap annotations',()=>{
+  const malformed=[drawing({sides:['X','R']}),drawing({sides:['L','L']}),drawing().replace('P7-8b EP-L','OTHER-9 EP-L')];
+  for(const text of malformed){
+    assert.ok(parsePage(text,7).error,'legacy cap review remains strict');
+    const row=parseAreaPage(text,7);
+    assert.equal(row.error,undefined);assert.equal(row.reference,'P7-8b');assert.equal(row.areaM2,.859);
+    assert.equal(row.order,'BATCH 2');assert.equal(row.project,'Sample project');assert.equal(row.date,'-');
+    assert.deepEqual(row.caps,[]);assert.deepEqual(row.warnings,[]);
+    assert.deepEqual(Object.keys(row).sort(),['areaM2','caps','date','labelId','order','page','project','reference','warnings']);
+  }
+});
+
+test('area-only parsing treats absent cap text and printed project names as metadata without inventing cap rows',()=>{
+  for(const project of ['141 QUEEN ST','141 Queen Street Mall','A different printed name','']){
+    const row=parseAreaPage(drawing({project,sides:[]})+'\nEP-B AT THE BOTTOM\nCAP ROUTE\nEND PLATE unlabelled note',3);
+    assert.equal(row.error,undefined);assert.equal(row.project,project);assert.equal(row.reference,'P7-8b');assert.equal(row.areaM2,.859);
+    assert.deepEqual(row.caps,[]);assert.deepEqual(row.warnings,[]);
+  }
+});
+
+test('area-only import never treats a cap or malformed cap header as a main-panel area',()=>{
+  for(const reference of ['P7-8b EP-L','P7-8b EP-R','P7-8b EP-T','P7-8b EP-B','P7-8b EP-X','P7-8b EP-']){
+    const row=parseAreaPage(drawing({reference,sides:[]}),2);
+    assert.match(row.error,/not a main-panel area/);assert.deepEqual(row.caps,[]);
+  }
+});
+
+test('area-only parsing retains the existing main header, numeric area and source metadata validation',()=>{
+  const invalid=[null,'','image only',drawing()+'\n'+drawing({reference:'P7-9'}),drawing().replace('ORDER:','UNLABELLED:'),drawing({reference:'a'.repeat(121)}),drawing({order:'a'.repeat(201)}),drawing({order:'BAD\u0000ORDER'}),drawing({project:'a'.repeat(121)}),drawing({project:'BAD\u0000PROJECT'})];
+  for(const area of ['0','-1','NaN','Infinity','1,234','1e3','100000','1.2.3','1 234','0 .859','1 e3'])invalid.push(drawing({area}));
+  for(const text of invalid){const legacy=parsePage(text,1),row=parseAreaPage(text,1);assert.ok(legacy.error);assert.equal(row.error,legacy.error);}
+  for(const page of [0,301,1.5,undefined])assert.equal(parseAreaPage(drawing(),page).error,parsePage(drawing(),page).error);
+});
+
+test('area-only PDF extraction hashes actual transferred bytes and returns only main-area rows without changing legacy purpose',async()=>{
+  const malformed=drawing({sides:['X','R']});
+  await withReader([malformed,drawing({reference:'P7-9',project:'141 QUEEN ST',sides:[]})],async(base,state,modulePath)=>{
+    const progress=[],result=await extractAreasPdf(file({sha256:'forged-browser-hash'}),base,value=>progress.push(value));
+    assert.deepEqual(result.source,{fileName:'sample-stickers.pdf',bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')});
+    assert.equal(result.rows.length,2);assert.equal(result.rows.reduce((sum,row)=>sum+row.areaM2,0),1.718);
+    assert.ok(result.rows.every(row=>!row.error&&row.caps.length===0&&row.warnings.length===0));
+    assert.equal(state.opened,1);assert.equal(state.cleaned,2);assert.equal(state.destroyed,1);assert.equal(progress.length,2);
+    assert.equal(state.options.isEvalSupported,false);assert.equal(state.options.enableXfa,false);assert.equal(state.options.useSystemFonts,true);
+    const reader=await import(pathToFileURL(modulePath).href);assert.equal(reader.GlobalWorkerOptions.workerSrc,base+'/safety/pdf-reader/6.4.299/pdf.worker.mjs');
+  },{detach:true});
+  await withReader([malformed],async base=>{await assert.rejects(()=>extractPdf(file(),base),/No unambiguous/);});
+});
+
+test('area-only duplicate main safeguards ignore printed project spelling and preserve blocked pages for review',async()=>{
+  await withReader([drawing({project:'141 QUEEN ST'}),drawing({project:'141 Queen Street Mall'}),'image only',drawing({reference:'P7-9'})],async(base,state)=>{
+    const {rows}=await extractAreasPdf(file(),base);assert.equal(rows.length,4);
+    assert.match(rows[0].error,/more than one page/);assert.match(rows[1].error,/more than one page/);assert.match(rows[2].error,/No readable/);assert.equal(rows[3].error,undefined);
+    assert.equal(state.cleaned,4);assert.equal(state.destroyed,1);
+  });
+  await withReader([drawing({project:'141 QUEEN ST'}),drawing({project:''})],async base=>{await assert.rejects(()=>extractAreasPdf(file(),base),/No unambiguous/);});
+  await withReader([drawing({project:'First'}),drawing({project:'Second'})],async base=>{
+    const legacy=await extractPdf(file(),base);assert.ok(legacy.rows.every(row=>!row.error),'legacy duplicate grouping is unchanged');
+  });
+});
+
+test('area-only extraction separates actual orders and main IDs and excludes cap-header totals',async()=>{
+  await withReader([drawing({order:'BATCH 2'}),drawing({order:'BATCH 3'}),drawing({reference:'P7-9'}),drawing({reference:'P7-8b EP-L',sides:[]})],async(base,state)=>{
+    const {rows}=await extractAreasPdf(file(),base);assert.equal(rows.length,4);assert.ok(rows.slice(0,3).every(row=>!row.error));
+    assert.equal(rows[0].reference,rows[1].reference);assert.notEqual(rows[0].order,rows[1].order);assert.notEqual(rows[0].reference,rows[2].reference);
+    assert.equal(rows.filter(row=>!row.error).reduce((sum,row)=>sum+row.areaM2,0),.859*3);
+    assert.match(rows[3].error,/not a main-panel area/);assert.equal(state.cleaned,4);assert.equal(state.destroyed,1);
+  });
+  await withReader([drawing({reference:'P7-8b EP-R',sides:[]})],async base=>{await assert.rejects(()=>extractAreasPdf(file(),base),/No unambiguous/);});
+});
+
+test('area-only extraction preserves file and cleanup safeguards before returning any area suggestions',async()=>{
+  await withReader([drawing()],async(base,state)=>{
+    for(const name of ['', '../stickers.pdf','bad\u0000.pdf','stickers.txt','a'.repeat(201)+'.pdf'])await assert.rejects(()=>extractAreasPdf(file({name}),base),/named PDF/);
+    await assert.rejects(()=>extractAreasPdf(file({size:32*1024*1024+1}),base),/32 MB/);
+    await assert.rejects(()=>extractAreasPdf(file({size:1,arrayBuffer:async()=>new ArrayBuffer(32*1024*1024+1)}),base),/32 MB/);
+    await assert.rejects(()=>extractAreasPdf(file({arrayBuffer:async()=>new Uint8Array([1,2,3,4,5]).buffer}),base),/valid PDF/);
+    assert.equal(state.opened,0);
+  });
+  await withReader([],async(base,state)=>{await assert.rejects(()=>extractAreasPdf(file(),base),/between 1 and 300/);assert.equal(state.read,0);assert.equal(state.destroyed,1);},{numPages:301});
+  await withReader([drawing()],async(base,state)=>{await assert.rejects(()=>extractAreasPdf(file(),base),/Unreadable page/);assert.equal(state.cleaned,1);assert.equal(state.destroyed,1);},{textError:true});
+});
+
+test('browser and CommonJS exports retain legacy parsing and expose separate area-only APIs',()=>{
+  const vm=require('node:vm'),context={};vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../cnc-sticker-parser.js'),'utf8'),context);
+  for(const name of ['parsePage','extractPdf','parseAreaPage','extractAreasPdf'])assert.equal(typeof context.PanelStockCncStickerParser[name],'function');
+  const malformed=drawing({sides:['L','L']});assert.ok(context.PanelStockCncStickerParser.parsePage(malformed,1).error);
+  assert.equal(context.PanelStockCncStickerParser.parseAreaPage(malformed,1).error,undefined);
 });

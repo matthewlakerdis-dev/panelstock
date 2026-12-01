@@ -3,7 +3,7 @@
   const MAX_BYTES=32*1024*1024,MAX_PAGES=300;
   const clean=value=>String(value??'').trim().replace(/\s+/g,' ');
   const normal=value=>clean(value).toLocaleLowerCase('en-AU');
-  function parsePage(text,page){
+  function parseHeader(text,page){
     const result={page,labelId:`page-${page}-main`,caps:[],warnings:[]};
     const blocked=message=>({...result,error:message});
     if(!Number.isInteger(page)||page<1||page>MAX_PAGES)return blocked('Invalid PDF page number.');
@@ -18,6 +18,18 @@
     const project=clean(text.match(/\bProject\s*Name\s*:\s*([^]*?)\s*Measured\s*by\s*:/i)?.[1]||'');
     if(project.length>120||/[\u0000-\u001f\u007f]/.test(project))return blocked('Invalid printed project — review this page manually.');
     Object.assign(result,{reference,areaM2,project,order,date});
+    return result;
+  }
+  function parseAreaPage(text,page){
+    const result=parseHeader(text,page);
+    if(result.error)return result;
+    if(/\s+EP-[^\s]*$/i.test(result.reference))return {...result,error:'This header identifies an end plate, not a main-panel area. Review the main panel sticker.'};
+    return result;
+  }
+  function parsePage(text,page){
+    const result=parseHeader(text,page);
+    if(result.error)return result;
+    const {reference}=result,blocked=message=>({...result,error:message});
     // A repeated ID in a drawing is not another physical panel. Only the one
     // labelled header above supplies this row's combined fabrication area.
     // Cap names are suggestions with explicit END PLATE evidence, never a QA
@@ -39,7 +51,7 @@
     if(!result.caps.length)result.warnings.push('No linked end-plate labels were detected. Confirm any caps manually.');
     return result;
   }
-  async function extractPdf(file,base,onProgress){
+  async function readPdf(file,base,onProgress,parser,areaOnly){
     if(!file||typeof file.arrayBuffer!=='function'||Number(file.size)>MAX_BYTES)throw Error('Choose a PDF no larger than 32 MB.');
     const fileName=typeof file.name==='string'?file.name:'';
     if(!fileName||fileName.length>200||/[\u0000-\u001f\u007f/\\]/.test(fileName)||!fileName.toLowerCase().endsWith('.pdf'))throw Error('Choose a named PDF file.');
@@ -65,18 +77,20 @@
         const documentPage=await pdf.getPage(page);
         try{
           const content=await documentPage.getTextContent();
-          rows.push(parsePage(content.items.map(item=>typeof item.str==='string'?item.str:'').join('\n'),page));
+          rows.push(parser(content.items.map(item=>typeof item.str==='string'?item.str:'').join('\n'),page));
         }finally{documentPage.cleanup();}
       }
       const groups=new Map();
       for(const row of rows)if(!row.error){
-        const key=JSON.stringify([row.project,row.order,row.reference].map(normal)),group=groups.get(key)||[];group.push(row);groups.set(key,group);
+        const key=JSON.stringify((areaOnly?[row.order,row.reference]:[row.project,row.order,row.reference]).map(normal)),group=groups.get(key)||[];group.push(row);groups.set(key,group);
       }
       for(const group of groups.values())if(group.length>1)for(const row of group)row.error='This main panel ID occurs on more than one page. Review physical copies before importing.';
       if(!rows.some(row=>!row.error))throw Error('No unambiguous labelled panel m² could be read. Scanned PDFs, duplicate labels and pages without a labelled area need review.');
       return {rows,source};
     }finally{await task.destroy();}
   }
-  const api={parsePage,extractPdf};
+  async function extractPdf(file,base,onProgress){return readPdf(file,base,onProgress,parsePage,false);}
+  async function extractAreasPdf(file,base,onProgress){return readPdf(file,base,onProgress,parseAreaPage,true);}
+  const api={parsePage,extractPdf,parseAreaPage,extractAreasPdf};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.PanelStockCncStickerParser=api;
 })(typeof window==='object'?window:globalThis);
