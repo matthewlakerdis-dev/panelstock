@@ -1,3 +1,4 @@
+import {panelProgress} from './panel-progress.js';
 import {qaRecutCandidates,selectQaRecutReplacement} from './qa-recut-selection.js';
 import {handleFabricationDisplay,readPublicFabricationDisplay} from './fabrication-display.js';
 import {attestQaAssemblyPanels,qaAssemblyRelation,assemblyCheckPlan,mainQaAssembly,isQaComponent,preserveQaAssemblyIdLinks,qaPanelsById,mainAssemblyCoverage} from './qa-assemblies.js';
@@ -1086,6 +1087,7 @@ export class InventoryStore extends DurableObject {
       const materialsPath=path.match(/^\/orders\/([a-zA-Z0-9-]{16,100})\/materials$/);
       if(materialsPath&&method==='POST')return ok(updateOrderMaterials(this,materialsPath[1],body,actor));
       if(path==='/orders/active-report' && method==='GET')return ok({ok:true,report:activeOrdersReport(this,actor,new Date(),body.reportFilters??[])});
+      if(path==='/panel-progress/orders'&&method==='GET')return ok(panelProgress(this,actor));
       if(path==='/orders' && method==='GET') {this.requireTask(actor,'site.orders.view');const projectRecords=this.ensureProjectRecords(),activeProjects=projectRecords.filter(value=>value.active!==false),orders=this.ordersWithDrawingProgress();return ok({ok:true,orders,productionPlans:productionPlanSummaries(this,orders),projects:activeProjects.map(value=>value.name),projectRecords,projectSequences:this.orderProjectSequences(),orderTypes:orderTypes(this),leadTimes:orderLeadTimes(this)});}
       const productionPlanPath=path.match(/^\/orders\/([a-zA-Z0-9-]{16,100})\/production-plan$/);
       if(productionPlanPath&&['GET','POST'].includes(method)){

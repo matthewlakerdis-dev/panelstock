@@ -1,0 +1,98 @@
+import {panelProgressStageDefinitions,panelProgressStages,panelProgressSummary} from './panel-progress-stages.js';
+export function panelProgressApp(options){
+ const root=options.root,base=String(options.workerUrl||'').replace(/\/$/,''),controller=new AbortController(),expanded=new Set(),urls=new Set();
+ const $=selector=>root.querySelector(selector),esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ let data=null,destroyed=false,busy=false,requestVersion=0,context=null,focused=false;
+ const current=()=>!destroyed&&(!options.currentUsername||options.currentUsername()===options.username);
+ const message=text=>{if(!current())return;$('#notice').textContent=text||'';const notice=$('#dialogNotice');if(notice)notice.textContent=text||'';};
+ const date=value=>value?new Date(value).toLocaleString('en-AU',{timeZone:'Australia/Brisbane'}):'Not recorded';
+ const symbol=state=>({complete:'✓',rework:'!',not_applicable:'N/A'}[state]||'—');
+ const projectKey=order=>'project:'+JSON.stringify([order.projectId||order.project]),orderKey=order=>'order:'+order.id,sheetKey=(order,sheet)=>'sheet:'+JSON.stringify([order.id,sheet]);
+ const chevron='<svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="m7 4 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
+ const toggle=(key,label)=>`<button type="button" class="tree-toggle" data-action="toggle" data-key="${esc(key)}" aria-expanded="${expanded.has(key)}" aria-label="${esc((expanded.has(key)?'Collapse ':'Expand ')+label)}">${chevron}<span>${esc(label)}</span></button>`;
+ const orderFor=id=>data?.orders.find(order=>order.id===id);
+ const keys=orders=>orders.flatMap(order=>[projectKey(order),orderKey(order),...[...new Set(order.pieces.map(piece=>piece.sheet))].map(sheet=>sheetKey(order,sheet))]);
+ async function api(path,body){
+  if(!current())throw Error('Your account changed. Reopen Panel Progress.');
+  const response=await options.apiFetch(base+path,{method:body===undefined?'GET':'POST',headers:body===undefined?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),cache:'no-store',signal:controller.signal}),result=await response.json();
+  if(!current())throw Error('Your account changed. Reopen Panel Progress.');
+  if(!response.ok){const error=Error(result.error||'The request could not be completed.');error.status=response.status;throw error;}return result;
+ }
+ async function load(){
+  const version=++requestVersion;
+  try{const result=await api('/panel-progress/orders');if(!current()||version!==requestVersion)return false;
+   const changed=JSON.stringify(result)!==JSON.stringify(data);data=result;
+   if(!focused&&options.orderId){const order=orderFor(options.orderId);if(order)for(const key of keys([order]))expanded.add(key);}
+   if(changed)render();
+   if(!focused&&options.orderId){focused=true;root.querySelector('[data-panel-order="'+CSS.escape(options.orderId)+'"]')?.scrollIntoView({block:'start'});}return true;
+  }catch(error){if(current()&&version===requestVersion)message(error.message);return false;}
+ }
+ function visibleOrders(){const query=$('#query').value.trim().toLowerCase(),scope=$('#scope').value;return (data?.orders||[]).filter(order=>(scope==='all'||(scope==='complete'?order.complete:!order.complete))&&(!query||[order.project,order.orderNumber,order.location,...order.pieces.map(piece=>piece.label)].some(value=>String(value||'').toLowerCase().includes(query))));}
+ function cells(stages){return stages.map(stage=>`<td class="stage-cell is-${stage.state}" aria-label="${esc(stage.label+': '+stage.detail)}" title="${esc(stage.label+': '+stage.detail)}"><span class="stage-marker">${symbol(stage.state)}</span></td>`).join('');}
+ const pieceStages=piece=>panelProgressStageDefinitions.map(([key,label])=>({key,label,state:piece.stages[key],detail:piece.stages[key]==='rework'?(piece.qaBlocker||'Needs attention'):piece.stages[key]==='not_applicable'?'Not required':piece.stages[key]==='complete'?'Complete':'Pending'}));
+ function pieceRow(order,piece){return `<tr class="component-row"><th scope="row"><div class="row-identity component-identity"><strong>${esc(piece.label)}</strong><small>${piece.replaced?'Replaced — retained for history':piece.assembly?.role==='cap'?'Included with main panel '+esc(piece.assembly.mainPanelReference||''):''}</small></div></th>${cells(pieceStages(piece))}<td><button type="button" data-action="details" data-order="${esc(order.id)}" data-piece="${esc(piece.id)}" aria-label="Details for panel ${esc(piece.label)}, Order ${esc(order.orderNumber)}">Details</button></td></tr>`;}
+ function orderRows(order){
+  const edit=data.canManage&&!['dispatched','cancelled'].includes(order.status)?`<button type="button" class="edit-order" data-action="drawn" data-order="${esc(order.id)}">Drawn</button>`:'';
+  const report=data.canReport&&order.qaReportAvailable&&order.pieces.length?`<button type="button" class="edit-order" data-action="report" data-order="${esc(order.id)}">Panel QA overview</button>`:'';
+  const main=`<tr class="order-row" data-panel-order="${esc(order.id)}" data-row-toggle="${esc(orderKey(order))}"><th scope="row"><div class="row-identity order-identity"><span>${toggle(orderKey(order),'Order '+order.orderNumber)}<small class="order-meta">${esc(order.location||'Location not recorded')} · ${order.pieces.filter(piece=>!piece.replaced).length} panels</small>${order.mappingIssue?'<small class="setup-note">Panel/order links need review</small>':!order.pieces.length?'<small class="setup-note">Awaiting CNC panel records</small>':''}</span><span class="row">${edit}${report}<button type="button" class="edit-order" data-action="pdf" data-order="${esc(order.id)}">Order PDF</button></span></div></th>${cells(order.stages)}<td></td></tr>`;
+  if(!expanded.has(orderKey(order)))return main;
+  return main+[...new Set(order.pieces.map(piece=>piece.sheet))].map(sheet=>{const pieces=order.pieces.filter(piece=>piece.sheet===sheet),key=sheetKey(order,sheet);return `<tr class="set-row" data-row-toggle="${esc(key)}"><th scope="row"><div class="set-identity">${toggle(key,'Sheet '+sheet)}</div></th>${cells(panelProgressStages(pieces,order))}<td></td></tr>`+(expanded.has(key)?pieces.map(piece=>pieceRow(order,piece)).join(''):'');}).join('');
+ }
+ function render(){
+  if(!current()||!data)return;const orders=visibleOrders(),groups=new Map(),scrolls=[];for(let node=root;node;node=node.parentElement)scrolls.push([node,node.scrollTop,node.scrollLeft]);const x=window.scrollX,y=window.scrollY;
+  for(const order of orders){const key=projectKey(order);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(order);}
+  $('#workflowLinks').innerHTML=[['canCnc','cnc','Open CNC'],['canQa','qa','Open QA Centre'],['canDispatch','dispatch','Open Dispatch']].filter(([permission])=>data[permission]).map(([,page,label])=>`<button type="button" data-action="navigate" data-page="${page}">${label}</button>`).join('');
+  $('#mode').textContent=groups.size+' projects · '+orders.length+' orders · '+orders.reduce((n,order)=>n+order.pieces.filter(piece=>!piece.replaced).length,0)+' panels';$('#expandAll').disabled=!orders.length;
+  $('#expandAll').textContent=orders.length&&keys(orders).every(key=>expanded.has(key))?'Collapse all':'Expand all';
+  $('#content').innerHTML=[...groups.entries()].map(([key,group])=>{const first=group[0],metrics=panelProgressSummary(group).map(stage=>`<div class="metric is-${stage.state}" title="${esc(stage.label+': '+stage.detail)}"><div class="metric-label">${stage.label}</div><div class="metric-value">${stage.state==='not_applicable'?'N/A':!stage.total?'—':stage.count+'<small> / '+stage.total+'</small>'}<span class="metric-unit">${stage.unit}</span></div><div class="progress-track" role="progressbar" aria-label="${esc(stage.label+': '+stage.detail)}" aria-valuemin="0" aria-valuemax="${Math.max(1,stage.total)}" aria-valuenow="${stage.count}"><span style="width:${stage.total?100*stage.count/stage.total:0}%"></span></div></div>`).join('');return `<section class="card"><div class="villa-summary" data-row-toggle="${esc(key)}"><div class="villa-name"><div><h2>${esc(first.project||'No project')}</h2><p>${group.length} orders</p></div></div><div class="summary-metrics">${metrics}</div>${toggle(key,first.project||'No project')}</div>${expanded.has(key)?`<div class="scroll" role="region" aria-label="${esc('Panel progress for '+first.project)}" tabindex="0"><table><thead><tr><th scope="col">Order / sheet / panel</th>${panelProgressStageDefinitions.map(([,label])=>`<th scope="col" class="stage-heading"><span>${label}</span></th>`).join('')}<th scope="col">Details</th></tr></thead><tbody>${group.map(orderRows).join('')}</tbody></table></div><div class="card-footer">Production comes from CNC, QA and Dispatch. Delivery is confirmed only by a complete order acknowledgement.</div>`:''}</section>`;}).join('')||'<div class="empty">No panel orders match these filters. New Panel orders appear here automatically.</div>';
+  for(const [node,top,left] of scrolls){node.scrollTop=top;node.scrollLeft=left;}window.scrollTo(x,y);
+ }
+ function open(html,ctx){context=ctx;$('#dialogBody').innerHTML='<p id="dialogNotice" role="status"></p>'+html;$('#editor').showModal();}
+ function drawn(order){open(`<div class="detail-head"><div><h2>Panel drawing progress</h2><p>Order ${esc(order.orderNumber)} · ${esc(order.project)}</p></div><button type="button" data-action="close">Close</button></div><form data-form="drawn"><label>Drawn<select name="drawn"><option value="false"${!order.drawn?' selected':''}>Pending</option><option value="true"${order.drawn?' selected':''}>Complete</option></select></label><p class="muted">CNC, QA and dispatch continue to use their recorded production progress.</p><div class="row"><button type="submit" class="primary">Save drawing progress</button><button type="button" data-action="reload-drawn" hidden>Reload current progress</button></div></form>`,{type:'drawn',order});}
+ function facts(values){return '<dl class="detail-facts">'+values.map(([label,value])=>`<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('')+'</dl>';}
+ function attemptsHtml(item){
+  const attempts=(item.history||[]).slice();if(item.latest&&!attempts.some(attempt=>JSON.stringify(attempt)===JSON.stringify(item.latest)))attempts.push(item.latest);
+  const photoHtml=value=>typeof value==='string'&&/^data:image\/(?:jpeg|png|webp);base64,[a-zA-Z0-9+/=]+$/.test(value)?`<img src="${esc(value)}" alt="Inspection evidence" loading="lazy">`:'';
+  return attempts.map(attempt=>`<article><h3>${esc(attempt.checkedBy||'Inspector')} · ${esc(date(attempt.checkedAt))}</h3><p>${esc(attempt.status||'')} ${esc(attempt.notes||'')}</p><ul>${Object.entries(attempt.results||{}).map(([key,value])=>`<li>${esc((attempt.checklist||[]).find(row=>row[0]===key)?.[1]||key)}: ${esc(value)}</li>`).join('')}</ul><div class="photos">${[...(attempt.photos||[]),attempt.photo].map(photoHtml).join('')}</div></article>`).join('')+(item.photoAdditions||[]).map(addition=>`<article><p>Evidence added by ${esc(addition.addedBy||addition.by||'')} · ${esc(date(addition.addedAt||addition.at))}</p><div class="photos">${(addition.photos||[]).map(photoHtml).join('')}</div></article>`).join('')||'<p>No inspection evidence is recorded yet.</p>';
+ }
+ async function details(order,piece){
+  open(`<div class="detail-head"><div><h2>Panel ${esc(piece.label)}</h2><p>${esc(order.project)} · Order ${esc(order.orderNumber)} · Sheet ${esc(piece.sheet)}</p></div><button type="button" data-action="close">Close</button></div><div class="detail-stages">${pieceStages(piece).map(stage=>`<div class="detail-stage is-${stage.state}"><span>${stage.label}</span><strong>${symbol(stage.state)} ${esc(stage.detail)}</strong></div>`).join('')}</div>${facts([['Dispatch date',date(piece.dispatchAt)],['Delivery date',date(piece.deliveryAt)],['Delivery acknowledgement',order.deliveryNote],...(piece.shipment?[['Destination',piece.shipment.destination],['Driver',piece.shipment.driver],['Vehicle',piece.shipment.transport],['Dispatch notes',piece.shipment.notes]]:[])])}${piece.qaBlocker?`<p class="detail-note">${esc(piece.qaBlocker)}</p>`:''}${piece.assembly?.role==='cap'?`<p class="detail-note">QA is included in main panel ${esc(piece.assembly.mainPanelReference||piece.assembly.mainPanelId)}.</p>`:''}${data.canQa?'<section id="inspectionEvidence" class="inspection-history"><h3>Inspection history</h3><p>Loading evidence…</p></section>':'<p class="detail-foot">QA access is required to view inspection evidence.</p>'}`,{type:'details',order,piece});
+  if(!data.canQa)return;const ctx=context,id=piece.assembly?.role==='cap'&&piece.assembly.mainPanelId||piece.id;busy=true;
+  try{const result=await api('/qa/items/'+encodeURIComponent(id));if(current()&&context===ctx){if(result.item?.id!==id)throw Error('The inspection identity could not be verified.');$('#inspectionEvidence').innerHTML='<h3>Inspection history</h3>'+attemptsHtml(result.item);}}
+  catch(error){if(current()&&context===ctx)$('#inspectionEvidence').textContent=error.message;}finally{busy=false;}
+ }
+ function download(bytes,name,type='application/pdf'){const url=URL.createObjectURL(new Blob([bytes],{type}));urls.add(url);const link=document.createElement('a');link.href=url;link.download=String(name||'Panel_Report.pdf').replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_');root.appendChild(link);link.click();link.remove();setTimeout(()=>{URL.revokeObjectURL(url);urls.delete(url);},1000);}
+ function pdfBytes(pdf){if(pdf?.mime!=='application/pdf'||typeof pdf.data!=='string'||!pdf.data||pdf.data.length>56*1024*1024||pdf.data.length%4||!/^[A-Za-z0-9+/]+={0,2}$/.test(pdf.data))throw Error('The PDF could not be read. Try again.');const length=pdf.data.length/4*3-(pdf.data.endsWith('==')?2:pdf.data.endsWith('=')?1:0),bytes=new Uint8Array(length);for(let offset=0;offset<pdf.data.length;offset+=32768){const text=atob(pdf.data.slice(offset,offset+32768));for(let i=0;i<text.length;i++)bytes[offset/4*3+i]=text.charCodeAt(i);}if(String.fromCharCode(...bytes.subarray(0,5))!=='%PDF-')throw Error('The report is not a PDF.');return bytes;}
+ async function report(order){
+  busy=true;message('Generating Panel QA overview…');
+  try{const result=await api('/qa/report',{project:order.project,orderNumber:String(order.orderNumber),includePdf:true,responseView:'summary'});if(!current())return;if(!result.report||!Array.isArray(result.report.items)||String(result.report.orderNumber)!==String(order.orderNumber)||String(result.report.project).trim().toLowerCase()!==String(order.project).trim().toLowerCase())throw Error('The report identity could not be verified.');const bytes=pdfBytes(result.pdf),items=result.report.items;open(`<div class="detail-head"><div><h2>Panel QA overview</h2><p>Order ${esc(order.orderNumber)} · ${esc(order.project)}</p></div><button type="button" data-action="close">Close</button></div><p>Includes the complete inspection history and photos in the PDF. End caps are included with their main panel inspections.</p><div class="scroll"><table><thead><tr><th>Panel</th><th>QA status</th><th>Inspector</th><th>Checked at</th></tr></thead><tbody>${items.map(item=>`<tr><td>${esc(item.reference)}</td><td>${esc(item.status)}</td><td>${esc(item.latest?.checkedBy||'')}</td><td>${esc(date(item.latest?.checkedAt))}</td></tr>`).join('')}</tbody></table></div><button type="button" class="primary" data-action="report-download">Download Panel QA PDF</button>`,{type:'report',bytes,name:result.pdf.fileName});message('');}
+  catch(error){if(current())message(error.message);}finally{busy=false;}
+ }
+ root.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-action]');
+  if(!button){const row=event.target.closest('[data-row-toggle]');if(row&&!event.target.closest('a,input,select,button')){const key=row.dataset.rowToggle;expanded.has(key)?expanded.delete(key):expanded.add(key);render();}return;}
+  const action=button.dataset.action;if(busy&&action!=='close')return;
+  try{
+   if(action==='navigate'){if(options.navigate)options.navigate(button.dataset.page);else window.location.assign('?page='+encodeURIComponent(button.dataset.page));}
+   if(action==='toggle'){const key=button.dataset.key;expanded.has(key)?expanded.delete(key):expanded.add(key);render();root.querySelector('[data-key="'+CSS.escape(key)+'"]')?.focus({preventScroll:true});}
+   if(action==='expand-all'){const values=keys(visibleOrders());if(values.every(key=>expanded.has(key)))expanded.clear();else for(const key of values)expanded.add(key);render();}
+   if(action==='close'){$('#editor').close();context=null;message('');}
+   if(action==='refresh')await load();
+   if(action==='drawn'&&data.canManage)drawn(orderFor(button.dataset.order));
+   if(action==='reload-drawn'){const id=context.order.id;if(await load()){const order=orderFor(id);if(order&&!['cancelled','dispatched'].includes(order.status))drawn(order);else{$('#editor').close();context=null;}}}
+   if(action==='details'){const order=orderFor(button.dataset.order);await details(order,order.pieces.find(piece=>piece.id===button.dataset.piece));}
+   if(action==='report'&&data.canReport)await report(orderFor(button.dataset.order));
+   if(action==='report-download'&&context?.type==='report')download(context.bytes,context.name);
+   if(action==='pdf'){busy=true;const response=await options.apiFetch(base+'/orders/'+encodeURIComponent(button.dataset.order)+'/pdf',{signal:controller.signal});if(!response.ok)throw Error('The order PDF could not be loaded.');const bytes=await response.arrayBuffer();if(current())download(bytes,'Site_Order_'+orderFor(button.dataset.order).orderNumber+'.pdf');}
+  }catch(error){message(error.message);}finally{if(action==='pdf')busy=false;}
+ },{signal:controller.signal});
+ root.addEventListener('submit',async event=>{
+  const form=event.target;if(form.dataset.form!=='drawn')return;event.preventDefault();if(busy||!data.canManage||context?.blocked)return;const ctx=context;busy=true;form.querySelector('button[type="submit"]').disabled=true;
+  try{await api('/orders/'+encodeURIComponent(ctx.order.id)+'/drawing',{expectedUpdatedAt:ctx.order.updatedAt,drawn:new FormData(form).get('drawn')==='true'});if(!current()||context!==ctx)return;await load();if(current()&&context===ctx){$('#editor').close();context=null;message('Drawing progress saved.');}}
+  catch(error){if(current()&&context===ctx){ctx.blocked=true;form.querySelector('[data-action="reload-drawn"]').hidden=false;form.querySelector('select').disabled=true;message(error.message+' Reload current progress before saving again.');}}finally{busy=false;}
+ },{signal:controller.signal});
+ $('#query').addEventListener('input',render,{signal:controller.signal});$('#scope').addEventListener('change',render,{signal:controller.signal});$('#editor').addEventListener('cancel',()=>{context=null;},{signal:controller.signal});
+ const refresh=()=>{if(current()&&!busy&&!$('#editor').open&&!document.hidden&&document.activeElement!==$('#query'))void load();};
+ window.addEventListener('focus',refresh,{signal:controller.signal});window.addEventListener('online',refresh,{signal:controller.signal});window.addEventListener('panelstock-remote-change',refresh,{signal:controller.signal});document.addEventListener('visibilitychange',refresh,{signal:controller.signal});const timer=setInterval(refresh,5000);
+ void load();return {destroy(){destroyed=true;requestVersion++;clearInterval(timer);controller.abort();for(const url of urls)URL.revokeObjectURL(url);$('#editor')?.close();root.innerHTML='';}};
+}

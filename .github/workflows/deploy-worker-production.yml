@@ -25,6 +25,9 @@ on:
       - 'worker/scripts/verify-attendance-production.mjs'
       - 'worker/scripts/verify-gate-production.mjs'
       - 'worker/scripts/verify-fabrication-production.mjs'
+      - 'worker/scripts/build-panel-progress-client.mjs'
+      - 'worker/generated/panel-progress-client.js'
+      - 'worker/scripts/verify-panel-progress-production.mjs'
       - 'worker/scripts/build-gate-progress-client.mjs'
       - 'worker/compat/**'
       - 'worker/templates/site-orders/**'
@@ -123,6 +126,9 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: Verify production Gate Progress without changing orders
         run: node scripts/verify-gate-production.mjs
+      - name: Verify production Panel Progress without changing orders
+        run: node scripts/verify-panel-progress-production.mjs
+
       - name: Verify production Fabrication TV without changing projects or budgets
         run: node scripts/verify-fabrication-production.mjs
       - name: Deploy Site Orders custom domain
