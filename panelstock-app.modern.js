@@ -14028,7 +14028,7 @@ ${xrefStart}
       try{const service=globalThis.PanelStockCncStickerReview;if([...plan.replacements.values()].some(row=>row.sticker)&&!service)throw Error("Refresh PanelStock to review existing sticker assignments.");if(service){stickerClearIds=service.confirmedClear(service.assemblyChangePlan(cncPanels,next),options);next=service.clearAssignments(next,stickerClearIds,stickerPrepared?.metadata||[]);}}catch(error){showToast(error.message,"err");return false;}
       const updated=replacedIds.size,added=rows.length-updated;
       const message=fromPdf?`PDF schedule saved: ${updated} updated · ${added} added`:`${rows.length} panel${rows.length===1?"":"s"} added to CNC schedule`;
-      const activity={id:uid(),type:"cnc",desc:fromPdf?message:`Bulk scheduled ${rows.length} panel${rows.length===1?"":"s"} for CNC`,qty:"",user:username||"Unknown",timestamp:now,...(fromPdf?{source:"cnc-pdf",panelRecordIds:newEntries.map(panel=>panel.id)}:{})};
+      const activity={id:uid(),type:"cnc",panelRecordIds:newEntries.map(panel=>panel.id),desc:fromPdf?message:`Bulk scheduled ${rows.length} panel${rows.length===1?"":"s"} for CNC`,qty:"",user:username||"Unknown",timestamp:now,...(fromPdf?{source:"cnc-pdf"}:{})};
       const previousById=new Map(cncPanels.map(panel=>[panel.id,panel]));
       const editedPanelIds=next.filter(panel=>{const previous=previousById.get(panel.id);return previous&&panel.pdfRevision===previous.pdfRevision&&JSON.stringify(previous)!==JSON.stringify(panel);}).map(panel=>panel.id);
       const offcutEditActivity=editedPanelIds.length?[{id:uid(),type:"cnc",source:"cnc-edit",panelRecordIds:editedPanelIds,desc:"Updated retained offcut decisions for scheduled CNC sheets",qty:"",user:username||"Unknown",timestamp:now}]:[];
@@ -15969,7 +15969,7 @@ function compareCncOrders(a, b) {
     const nextId = useRef(2);
     const saving = useRef(false);
     const stickerPrefix=useRef("manual:"+Date.now().toString(36)+Math.random().toString(36).slice(2)),[stickerState,setStickerState]=useState({attached:false,ready:true,review:null});
-    const baseDraft=prepareCncBulkRows(order,lines.map(line=>({...line,targetKey:stickerPrefix.current+":"+line.id}))),partErrors=lines.flatMap((line,index)=>{const message=cncPartRowsError(line.partRows||line.panelNumber,line.partIssues,{maxCombinedLength:200});return message?[`Line ${index+1}: ${message}`]:[];}),stickerDraft=partErrors.length?{rows:[],errors:[...baseDraft.errors,...partErrors]}:baseDraft,stickerView=globalThis.PanelStockCncStickerReview?.View;
+    const baseDraft=prepareCncBulkRows(order,lines.map(line=>({...line,targetKey:stickerPrefix.current+":"+line.id}))),partErrors=lines.flatMap((line,index)=>{const message=cncPartRowsError(line.partRows||line.panelNumber,line.partIssues,{maxCombinedLength:200});return message?[`Line ${index+1}: ${message}`]:[];}),stickerDraft=partErrors.length?{rows:[],errors:[...baseDraft.errors,...partErrors]}:baseDraft,stickerView=globalThis.PanelStockCncStickerAreas?.View;
     const h = import_jsx_runtime.jsx;
     const fmtDim = (a, b) => `${Math.max(Number(a), Number(b))} × ${Math.min(Number(a), Number(b))}`;
     const stockChoices=[...variants.filter(item=>item.qty>0).map(item=>({...item,itemType:"variant",kind:"Full panel"})),...offcuts.filter(item=>item.qty>0).map(item=>({...item,itemType:"offcut",kind:"Off-cut"}))];
@@ -15988,9 +15988,11 @@ function compareCncOrders(a, b) {
       const prepared = stickerDraft;
       setErrors(prepared.errors);
       if (prepared.errors.length) return;
-      if(stickerState.attached&&(!stickerState.ready||stickerState.review?.signature!==globalThis.PanelStockCncStickerReview?.draftSignature?.(prepared.rows,{project:order.jobReference,orderNumber:order.orderNumber}))){setErrors(["Complete and confirm the sticker review, or remove the sticker PDF before scheduling."]);return;}
+      if(stickerState.attached&&(!stickerState.ready||stickerState.review?.signature!==globalThis.PanelStockCncStickerAreas?.draftSignature?.(prepared.rows,{project:order.jobReference,orderNumber:order.orderNumber}))){setErrors(["Review the matched panel m², or remove the sticker PDF before scheduling."]);return;}
+      let areaRows=prepared.rows;
+      try{if(stickerState.attached)areaRows=globalThis.PanelStockCncStickerAreas.applyAreas(stickerState.review,prepared.rows);}catch(error){setErrors([error.message||"Review the matched panel m² before scheduling."]);return;}
       saving.current = true;
-      try { const saved=stickerState.review?onSave(prepared.rows,{stickerReview:stickerState.review}):onSave(prepared.rows);if(saved===false)return;onClose(); }
+      try { const saved=onSave(areaRows);if(saved===false)return;onClose(); }
       finally { saving.current = false; }
     }
     const field = (label, props) => h("label", { className: "block min-w-0 text-xs font-semibold text-slate-600", children: [label, h("input", { ...props, type: "text", className: inputCls + " mt-1 w-full", autoComplete: "off" })] });
@@ -16013,7 +16015,7 @@ function compareCncOrders(a, b) {
         ] }),
         h("div",{className:"col-span-full",children:h("button", { type: "button", onClick: addLine, className: "ps-entry-add", children: "+ Add line" })})
       ] }),
-      typeof stickerView==="function"&&h(stickerView,{React:import_react,rows:stickerDraft.rows,scope:{project:order.jobReference,orderNumber:order.orderNumber},base:BAKED_WORKER_URL,onChange:setStickerState,loadContext:loadCncStickerContext}),
+      typeof stickerView==="function"&&h(stickerView,{React:import_react,rows:stickerDraft.rows,scope:{project:order.jobReference,orderNumber:order.orderNumber},base:BAKED_WORKER_URL,onChange:setStickerState}),
       errors.length > 0 && h("div", { role: "alert", className: "ps-entry-errors", children: errors.map((error, i) => h("p", { children: error }, i)) }),
       h("div", { className: "ps-entry-actions", children: [h("button", { type: "submit", className: "ps-entry-primary", children: count ? `Schedule ${count} panel${count === 1 ? "" : "s"}` : "Add to schedule" }), h("button", { type: "button", onClick: onClose, className: "ps-entry-cancel", children: "Cancel" })] })
     ] });
@@ -16067,7 +16069,7 @@ function compareCncOrders(a, b) {
     const [stickerState,setStickerState]=useState({attached:false,ready:true,review:null}),saving=useRef(false),[clearSignature,setClearSignature]=useState("");
     const [areaInputs,setAreaInputs]=useState({}),areaSession=useRef({active:true,version:0,keys:new Set(),values:{}});
     useEffect(()=>{areaSession.current.active=true;return()=>{areaSession.current.active=false;areaSession.current.version++;};},[]);
-    const stickerView=globalThis.PanelStockCncStickerReview?.View;
+    const stickerView=globalThis.PanelStockCncStickerAreas?.View;
     const choices=[...variants,...offcuts].filter(item=>item.qty>0);
     const proposals=page=>Array.isArray(page.proposedOffcuts)?page.proposedOffcuts:page.proposedOffcut?[page.proposedOffcut]:[];
     const reviewOffcuts=items=>{const whole=items.map(cncWholeOffcutProposal).filter(Boolean);return (whole.length?whole:[{}]).slice(0,20).map(item=>({...item,length:item.length||"",width:item.width||"",keep:false}));};
@@ -16133,7 +16135,7 @@ function compareCncOrders(a, b) {
     const stickerDraftRows=areaRows.map(row=>({...row,existingPanelId:plan.replacements.get(cncDuplicateKey(row))?.id||null}));
     const replacementRows=stickerRows.map(row=>{const previous=plan.replacements.get(cncDuplicateKey(row));return {...previous,...row,id:previous?.id||row.targetKey,pdfPage:row.pdfPage||null,pdfRevision:(previous?.pdfRevision||0)+1};});
     const clearPlan=globalThis.PanelStockCncStickerReview?.assemblyChangePlan?.(cncPanels,replacementRows)||{panelIds:[],rows:[],blocked:[...plan.replacements.values()].some(row=>row.sticker),message:"Refresh PanelStock to review this sticker-linked assembly.",signature:""};
-    function submit(){if(busy||saving.current)return;if(reviewed.error||plan.error){setError(reviewed.error||plan.error);return;}if(stickerState.attached&&(!stickerState.ready||stickerState.review?.signature!==globalThis.PanelStockCncStickerReview?.draftSignature?.(stickerRows,{project:project.name,orderNumber:String(pages[0]?.orderNumber||"")}))){setError("Complete and confirm the sticker review, or remove the sticker PDF before scheduling.");return;}if(clearPlan.blocked||(clearPlan.panelIds.length&&clearSignature!==clearPlan.signature)){setError(clearPlan.blocked?clearPlan.message:"Confirm clearing the previous assembly sticker assignments before saving.");return;}saving.current=true;try{if(onSave(stickerRows,{replacePending:true,clearStickerPanelIds:clearPlan.panelIds,clearStickerSignature:clearPlan.signature,...(stickerState.review?{stickerReview:stickerState.review}:{})})===false)return;onClose();}finally{saving.current=false;}}
+    function submit(){if(busy||saving.current)return;if(reviewed.error||plan.error){setError(reviewed.error||plan.error);return;}if(stickerState.attached&&(!stickerState.ready||stickerState.review?.signature!==globalThis.PanelStockCncStickerAreas?.draftSignature?.(stickerRows,{project:project.name,orderNumber:String(pages[0]?.orderNumber||"")}))){setError("Review the matched panel m², or remove the sticker PDF before scheduling.");return;}if(clearPlan.blocked||(clearPlan.panelIds.length&&clearSignature!==clearPlan.signature)){setError(clearPlan.blocked?clearPlan.message:"Confirm clearing the previous assembly sticker assignments before saving.");return;}saving.current=true;try{if(onSave(stickerRows,{replacePending:true,clearStickerPanelIds:clearPlan.panelIds,clearStickerSignature:clearPlan.signature})===false)return;onClose();}finally{saving.current=false;}}
     return h("div",null,[
       h(PageHeading,{icon:h(Upload,{size:22}),title:"Import CNC program PDF",subtitle:"Choose a project, upload one complete order PDF, review every detected sheet, then save it to the CNC schedule. Matching pending panels will be updated; completed panels are protected."}),
       h("div",{className:"rounded-xl border border-slate-300 bg-white p-5"},h(CncProjectPicker,{value:project.name,required:true,strict:true,onChange:(name,selected)=>{setProject({name,selected:!!selected});setError("");}})),
@@ -16163,7 +16165,7 @@ function compareCncOrders(a, b) {
         ]))),
         page.offcutRows.length<20&&h("button",{type:"button",disabled:busy,className:"text-xs font-semibold text-cyan-800",onClick:()=>update(index,{offcutRows:[...page.offcutRows,{length:"",width:"",keep:false}]})},"Add another offcut")
       ])),
-      typeof stickerView==="function"&&h(stickerView,{React:import_react,rows:stickerDraftRows,scope:{project:project.name,orderNumber:String(pages[0]?.orderNumber||"")},base:BAKED_WORKER_URL,onChange:setStickerState,loadContext:loadCncStickerContext}),
+      typeof stickerView==="function"&&h(stickerView,{React:import_react,rows:stickerDraftRows,scope:{project:project.name,orderNumber:String(pages[0]?.orderNumber||"")},base:BAKED_WORKER_URL,onChange:setStickerState}),
       clearPlan.panelIds.length>0&&h(CncStickerClearWarning,{plan:clearPlan,confirmedSignature:clearSignature,onChange:setClearSignature}),
       pages.length>0&&h("p",{role:plan.error||reviewed.error?"alert":"status",className:plan.error||reviewed.error?"mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700":"mt-4 rounded-lg bg-cyan-50 p-3 text-sm text-cyan-900"},plan.error||reviewed.error||`${plan.replacements.size} existing pending panel${plan.replacements.size===1?"":"s"} will be updated · ${reviewed.rows.length-plan.replacements.size} new panel${reviewed.rows.length-plan.replacements.size===1?"":"s"} will be added. Panels not listed in this PDF are kept.`),
       h("div",{className:"ps-entry-actions"},[pages.length>0&&h("button",{type:"button",onClick:submit,disabled:busy||Boolean(plan.error)||Boolean(reviewed.error)||(stickerState.attached&&!stickerState.ready),className:"ps-entry-primary"},"Save reviewed sheets"),h("button",{type:"button",onClick:onClose,className:"ps-entry-cancel"},"Cancel")])
