@@ -723,9 +723,11 @@ export class InventoryStore extends DurableObject {
     const normalized=normalizeChanges(body.changes,actor,now);
     const scheduled=normalized.filter(change=>change.field==='cncPanels'&&change.before===null&&change.after?.status==='pending').map(change=>change.after);
     if(scheduled.length){
-      const seen=new Set(this.read('app:cncPanels',[]).map(cncDuplicateKey));
+      const savedPanels=this.read('app:cncPanels',[]),sheetKey=panel=>JSON.stringify(JSON.parse(cncDuplicateKey(panel)).slice(0,3)),completedSheets=new Set(savedPanels.filter(panel=>panel.status==='completed').map(sheetKey));
+      const seen=new Set(savedPanels.map(cncDuplicateKey));
       for(const panel of scheduled){
         const key=cncDuplicateKey(panel);
+        check(!completedSheets.has(sheetKey(panel)),'A completed CNC sheet cannot be extended',409);
         check(!seen.has(key),`Order ${panel.orderNumber} · Sheet ${panel.sheetNumber} · Panel ${panel.panelNumber} is already in the CNC tracker`,409);
         seen.add(key);
       }

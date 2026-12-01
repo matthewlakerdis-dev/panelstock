@@ -24,6 +24,16 @@
     const result=parseHeader(text,page);
     if(result.error)return result;
     if(/\s+EP-[^\s]*$/i.test(result.reference))return {...result,error:'This header identifies an end plate, not a main-panel area. Review the main panel sticker.'};
+    // Quantity belongs to this exact main-panel title block. Ignore stock,
+    // holes, caps and unrelated QTY annotations elsewhere on the drawing.
+    const escaped=result.reference.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+    const quantities=[...clean(text).matchAll(new RegExp('(?:^|\\s)'+escaped+'\\s+QTY\\s*:?\\s*(\\d+)\\s+GROUP\\s+TOTAL\\s*:?\\s*(\\d+)(?=\\s|$)','gi'))];
+    if(quantities.length){
+      const values=new Set(quantities.map(match=>match[1]+':'+match[2]));
+      const quantity=Number(quantities[0][1]);
+      if(values.size!==1||quantity!==Number(quantities[0][2])||!Number.isSafeInteger(quantity)||quantity<1||quantity>500)return {...result,error:'The main-panel quantity needs manual review.'};
+      if(quantity>1)result.quantity=quantity;
+    }
     return result;
   }
   function parsePage(text,page){

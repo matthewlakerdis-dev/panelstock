@@ -238,3 +238,13 @@ test('browser and CommonJS exports retain legacy parsing and expose separate are
   const malformed=drawing({sides:['L','L']});assert.ok(context.PanelStockCncStickerParser.parsePage(malformed,1).error);
   assert.equal(context.PanelStockCncStickerParser.parseAreaPage(malformed,1).error,undefined);
 });
+
+test('area-only reader expands only the exact main title quantity and rejects conflicting group totals',()=>{
+ const base=drawing({reference:'BS-6',area:'0.02',sides:[]});
+ const text=base+'\nBS-6 QTY 3 GROUP TOTAL 3\n4 x DIAMETER 6 mm FACE HOLES PER PIECE';
+ assert.equal(parseAreaPage(text,1).quantity,3);
+ assert.equal(parseAreaPage(base+'\nOTHER-6 QTY 9 GROUP TOTAL 9',1).quantity,undefined);
+ assert.equal(parsePage(text,1).quantity,undefined,'legacy assembly proof does not infer quantity');
+ assert.match(parseAreaPage(base+'\nBS-6 QTY 3 GROUP TOTAL 4',1).error,/quantity/);
+ assert.match(parseAreaPage(base+'\nBS-6 QTY 501 GROUP TOTAL 501',1).error,/quantity/);
+});

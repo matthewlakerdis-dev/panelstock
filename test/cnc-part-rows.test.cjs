@@ -130,3 +130,16 @@ test('the explicit paste panel adds several IDs without collapsing duplicate ent
 test('paste limits reject the entire attempted list while keeping the existing staged record untouched',()=>{
   const view=editor({maxParts:2});view.paste(1,'P-2 EP-T, P-3, P-4');assert.equal(view.changes.length,0);assert.equal(view.input(1).props.value,'P-2 EP-B');assert.match(view.text(),/at most 2 ID rows/);
 });
+
+test('only explicit distinct physical copy numbers permit repeated IDs in an import',()=>{
+ const rows=[{key:'first',value:'BS-6'},{key:'second',value:'bs-6'}];
+ assert.equal(api.inspect(rows).valid,false);
+ assert.equal(api.inspect(rows,{copyNumbers:{first:1,second:2}}).valid,true);
+ for(const copyNumbers of [{first:1,second:1},{first:1},{first:1,second:0},{first:1,second:'2'}])assert.equal(api.inspect(rows,{copyNumbers}).valid,false);
+});
+
+test('blank detected pages remain manually editable and malformed physical copies fail visibly',()=>{
+ assert.deepEqual(api.detectInstances({panelInstances:[]}),[]);
+ assert.deepEqual(api.detectInstances({panelIds:['A-1']}),[{panelNumber:'A-1'}]);
+ for(const panelInstances of [null,{},[{panelNumber:'A-1',copyNumber:0}],[{panelNumber:'A-1',copyNumber:1},{panelNumber:'a-1',copyNumber:1}]])assert.throws(()=>api.detectInstances({panelInstances}));
+});

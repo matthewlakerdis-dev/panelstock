@@ -34,7 +34,7 @@ export function buildCncExcelRows(panels,splitDateTime) {
       if(completed&&String(panel.completedAt||'').localeCompare(String(completedPanel.completedAt||''))>0)completedPanel=panel;
     }
     const uploaded=splitDateTime(uploadedPanel.uploadedAt),finished=splitDateTime(completedPanel.completedAt),row=index+2;
-    const panelIds=[...new Set(group.panels.map(panel=>panel.panelNumber).filter(Boolean))].join(', ');
+    const panelIds=[...new Set(group.panels.map(panel=>panel.panelNumber?(panel.panelNumber+(panel.copyNumber?' (copy '+panel.copyNumber+')':'')):'').filter(Boolean))].join(', ');
     const panelArea=sumCncPanelArea(group.panels);
     const savedPanel=completed&&group.panels.find(panel=>panel.offcutOutcome==='confirmed'&&(Array.isArray(panel.savedOffcuts)?panel.savedOffcuts.length:panel.offcutDetails));
     const savedOffcuts=savedPanel?(Array.isArray(savedPanel.savedOffcuts)?savedPanel.savedOffcuts:[savedPanel.offcutDetails]):[];

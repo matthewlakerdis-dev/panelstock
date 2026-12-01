@@ -217,3 +217,10 @@ test('cached contexts keep server-attested manual component associations ahead o
   assert.equal(byId.get('main').fabricationStatus,'completed');assert.equal(byId.get('cap').qaStatus,'included_with_main');assert.equal(byId.get('cap').fabricationStatus,'completed');
   assert.equal(byId.get('other').fabricationStatus,'completed');assert.deepEqual(store.docs,before);assert.equal(store.writes.length,0);
 });
+
+test('ID-only reupload retains each detected physical occurrence when the legacy list has one unique label',()=>{
+ const panels=[1,2,3].map(copyNumber=>panel('copy-'+copyNumber,'BS-6','completed',{copyNumber})),store=fixture(panels,[]),before=structuredClone(store.docs['app:cncPanels']);
+ const result=stage(store,[page(['BS-6'],{panelInstances:[1,2,3].map(copyNumber=>({panelNumber:'BS-6',copyNumber}))})]);
+ assert.equal(result.occurrences.length,3);assert.deepEqual(result.occurrences.map(row=>row.panelNumber),['BS-6','BS-6','BS-6']);
+ assert.equal(new Set(result.occurrences.map(row=>row.occurrenceId)).size,3);assert.deepEqual(store.docs['app:cncPanels'],before,'analysis does not alter cut or QA records');
+});

@@ -12,7 +12,9 @@ export function normalizeCncInput(row) {
 
 export function cncDuplicateKey(row) {
   const value=normalizeCncInput(row);
-  return JSON.stringify([value.jobReference,value.orderNumber,value.sheetNumber,value.panelNumber].map(part=>String(part??'').trim().toLocaleLowerCase('en-AU')));
+  const parts=[value.jobReference,value.orderNumber,value.sheetNumber,value.panelNumber].map(part=>String(part??'').trim().toLocaleLowerCase('en-AU'));
+  if(value.copyNumber!==undefined&&value.copyNumber!==1)parts.push(value.copyNumber);
+  return JSON.stringify(parts);
 }
 
 // Call with panels from one physical sheet. Unmarked/manual areas stay additive.

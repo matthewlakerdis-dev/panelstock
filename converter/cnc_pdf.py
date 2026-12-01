@@ -3,6 +3,7 @@ import math
 import re
 import subprocess
 import shutil
+import unicodedata
 from bisect import bisect_left, bisect_right
 
 import pdfplumber
@@ -521,10 +522,11 @@ def _remake_annotation_words(words, baselines):
     return ignored
 
 
-def _panel_ids(words):
+def _panel_ids(words, physical_copies=False):
     baselines = [_word_baseline(word) for word in words]
     annotations = _offcut_annotation_words(words, baselines) | _remake_annotation_words(words, baselines)
     panel_ids, seen = [], set()
+    positions = set()
     for index, word in enumerate(words):
         if index in annotations:
             continue
@@ -549,9 +551,16 @@ def _panel_ids(words):
                 suffix = _word_text(words[min(neighbours)[1]])
                 if _PANEL_END.fullmatch(suffix):
                     panel_id += " " + suffix
-        if panel_id and panel_id.casefold() not in seen:
-            panel_ids.append(panel_id)
-            seen.add(panel_id.casefold())
+        if panel_id:
+            # Count separate labels inside the drawn stock boundary. Duplicate
+            # PDF text layers at the same location describe the same piece.
+            position = (panel_id.casefold(), round(word["x0"], 1), round(word["top"], 1))
+            if position in positions:
+                continue
+            positions.add(position)
+            if physical_copies or panel_id.casefold() not in seen:
+                panel_ids.append(panel_id)
+                seen.add(panel_id.casefold())
     return panel_ids
 
 
@@ -560,7 +569,7 @@ def analyse_cnc_pdf(payload, cut_edge_allowance=DEFAULT_CUT_EDGE_ALLOWANCE_MM, m
     with pdfplumber.open(io.BytesIO(payload)) as document:
         for index, page in enumerate(document.pages):
             text = page.extract_text(x_tolerance=2, y_tolerance=3) or ""
-            compact = re.sub(r"\s+", " ", text)
+            compact = unicodedata.normalize("NFKC", re.sub(r"\s+", " ", text))
             words = page.extract_words(return_chars=True)
             project = _row_value(words, "PROJECT:", page.width * .65)
             material = _row_value(words, "MATERIAL:", page.width * .65)
@@ -580,12 +589,13 @@ def analyse_cnc_pdf(payload, cut_edge_allowance=DEFAULT_CUT_EDGE_ALLOWANCE_MM, m
             sheet_rects = _sheet_rects(page, sheet_width, sheet_height)
             panel_ids = []
             panel_words = []
+            physical_ids = []
             if sheet_rects:
                 rect = max(sheet_rects, key=lambda r: r["width"] * r["height"])
                 # Small CAD labels can sit less than the default 3 pt word gap
                 # apart. Keep their glyph runs separate, then join an explicit
                 # EP suffix using its writing baseline rather than proximity.
-                id_words = page.extract_words(return_chars=True, x_tolerance=.1, y_tolerance=.1)
+                id_words = page.dedupe_chars(tolerance=.1).extract_words(return_chars=True, x_tolerance=.1, y_tolerance=.1)
                 # Retain the original sheet order when one word splits apart.
                 glyph_order = {id(char): (i, j) for i, word in enumerate(words)
                                for j, char in enumerate(word.get("chars") or [])}
@@ -594,10 +604,20 @@ def analyse_cnc_pdf(payload, cut_edge_allowance=DEFAULT_CUT_EDGE_ALLOWANCE_MM, m
                 panel_words = [word for word in id_words
                                if rect["x0"] <= word["x0"] <= rect["x1"]
                                and rect["top"] <= word["top"] <= rect["bottom"]]
+                physical_ids = _panel_ids(panel_words, physical_copies=True)
                 panel_ids = _panel_ids(panel_words)
             ocr_warning = ""
             if not panel_ids and sheet_rects:
                 panel_ids, ocr_warning = _ocr_panel_ids(page, rect)
+            # OCR cannot establish physical placements reliably. Keep a single
+            # provisional instance per detected ID and retain its review warning.
+            physical_ids = physical_ids or panel_ids
+            copy_counts = {}
+            instances = []
+            for reference in physical_ids:
+                key = reference.casefold()
+                copy_counts[key] = copy_counts.get(key, 0) + 1
+                instances.append({"panelNumber": reference, "copyNumber": copy_counts[key]})
             sheet_area = sheet_width * sheet_height / 1_000_000
             printed_sheet_area = _number(compact, r"SHEET\s*m2\s*(\d+(?:\.\d+)?)", None)
             printed_panel_area = _number(compact, r"PANEL\s*m2\s*(\d+(?:\.\d+)?)", None)
@@ -623,10 +643,15 @@ def analyse_cnc_pdf(payload, cut_edge_allowance=DEFAULT_CUT_EDGE_ALLOWANCE_MM, m
                 "stockType": "offcut" if size and re.search(r"\bOFFCUT\b", size_text, re.I) else "sheet",
                 "panelArea": printed_panel_area if valid_panel_area else None,
                 "panelIds": panel_ids,
+                "panelInstances": instances,
                 "proposedOffcuts": proposed_offcuts,
                 "proposedOffcut": proposed_offcuts[0] if proposed_offcuts else None,
                 "warnings": written_warnings,
             }
+            for reference in panel_ids:
+                count = copy_counts.get(reference.casefold(), 1)
+                if count > 1:
+                    item["warnings"].append(f"{reference}: {count} separate panel labels detected. Verify these are physical copies; each copy has its own fabrication area.")
             if ocr_warning: item["warnings"].append(ocr_warning)
             if size and sheet_rects and _sheet_axis_dimensions(rect, sheet_width, sheet_height) is None:
                 item["warnings"].append("Drawn sheet proportions do not match the printed sheet size; off-cut detection skipped")

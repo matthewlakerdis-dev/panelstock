@@ -13995,6 +13995,7 @@ ${xrefStart}
         jobReference: r.jobReference || "",
         sheetNumber: r.sheetNumber,
         panelNumber: r.panelNumber,
+        ...(r.copyNumber!==undefined?{copyNumber:r.copyNumber}:{}),
         stockItemType: r.stockItemType,
         stockItemId: r.stockItemId,
         stockSku: r.stockSku,
@@ -15728,7 +15729,9 @@ function cncWholeOffcutProposal(item) {
 
 function cncDuplicateKey(row) {
   const value=normalizeCncInput(row);
-  return JSON.stringify([value.jobReference,value.orderNumber,value.sheetNumber,value.panelNumber].map(part=>String(part??"").trim().toLocaleLowerCase("en-AU")));
+  const parts=[value.jobReference,value.orderNumber,value.sheetNumber,value.panelNumber].map(part=>String(part??"").trim().toLocaleLowerCase("en-AU"));
+  if(value.copyNumber!==undefined&&value.copyNumber!==1)parts.push(value.copyNumber);
+  return JSON.stringify(parts);
 }
 
 function cncDuplicateError(rows, existing) {
@@ -16133,7 +16136,7 @@ function compareCncOrders(a, b) {
         if(!response.ok)throw Error(result.error||"The CNC PDF could not be analysed.");
         if(!stockSession.current.active||stockSession.current.version!==version)return;
         const latest=stockSession.current;
-        setPages(expandCncPdfSheets(result.pages||[]).map(page=>{const detectedIds=globalThis.PanelStockCncPartRows?.split?.((page.panelIds||[]).join(", "))||page.panelIds||[],draft={...page,drawingSheetWidth:page.sheetWidth,drawingSheetHeight:page.sheetHeight,jobReference:"",panelNumbers:detectedIds.join(", "),draftKeys:detectedIds.map(()=>"draft:"+Date.now().toString(36)+Math.random().toString(36).slice(2)),offcutRows:reviewOffcuts(proposals(page))};return applyDefaultStock(draft,latest.profile,latest.choices);}));
+        setPages(expandCncPdfSheets(result.pages||[]).map(page=>{const detected=globalThis.PanelStockCncPartRows.detectInstances(page),detectedIds=detected.map(item=>item.panelNumber),draftKeys=detected.map(()=>"draft:"+Date.now().toString(36)+Math.random().toString(36).slice(2)),draft={...page,drawingSheetWidth:page.sheetWidth,drawingSheetHeight:page.sheetHeight,jobReference:"",panelNumbers:detectedIds.join(", "),draftKeys,partCopies:Object.fromEntries(detected.map((item,index)=>[draftKeys[index],item.copyNumber])),offcutRows:reviewOffcuts(proposals(page))};return applyDefaultStock(draft,latest.profile,latest.choices);}));
       }catch(reason){if(stockSession.current.active&&stockSession.current.version===version)setError(reason.message||"The CNC PDF could not be analysed.");}finally{if(stockSession.current.active&&stockSession.current.version===version)setBusy(false);}
     }
     useEffect(()=>{if(initialFile)void analyse({target:{files:[initialFile]}});},[initialFile]);
@@ -16142,7 +16145,7 @@ function compareCncOrders(a, b) {
       if(!pages.length)return {rows,error:"Keep at least one sheet to import."};
       if(!project.selected||!project.name)return {rows,error:"Select a project before saving this PDF."};
       for(const page of pages){
-        const partError=cncPartRowsError(page.partRows||page.panelNumbers,page.partIssues);
+        const partError=cncPartRowsError(page.partRows||globalThis.PanelStockCncPartRows.partRows(page.panelNumbers,page.draftKeys),page.partIssues,{copyNumbers:page.partCopies});
         if(partError)return {rows:[],error:`PDF page ${page.page}: ${partError}`};
         const ids=globalThis.PanelStockCncPartRows.split(page.panelNumbers);
         if(!Array.isArray(page.draftKeys)||page.draftKeys.length!==ids.length||new Set(page.draftKeys).size!==ids.length||page.draftKeys.some(key=>typeof key!=="string"||!key))return {rows:[],error:`PDF page ${page.page}: review the part IDs before saving.`};
@@ -16154,7 +16157,7 @@ function compareCncOrders(a, b) {
         if(selected.length>20||selected.some(item=>!Number.isFinite(Number(item.length))||!Number.isFinite(Number(item.width))||!(Number(item.length)>0&&Number(item.width)>0)||Math.max(Number(item.length),Number(item.width))>sheetLength||Math.min(Number(item.length),Number(item.width))>sheetWidth))return {rows,error:`PDF page ${page.page}: enter valid offcut dimensions within the selected sheet.`};
         if(selected.reduce((area,item)=>area+Number(item.length)*Number(item.width),0)+Number(page.panelArea)*1000000>sheetLength*sheetWidth+1)return {rows,error:`PDF page ${page.page}: the panels and kept offcuts exceed the sheet area.`};
         const pendingOffcuts=selected.map(({keep,...item})=>({...item,length:Number(item.length),width:Number(item.width),status:"pending",source:"cnc-pdf"}));
-        for(let copy=0;copy<Number(page.quantity||1);copy++)for(const [panelIndex,panelNumber] of ids.entries())rows.push(normalizeCncInput({targetKey:page.draftKeys?.[panelIndex]+":"+copy,orderNumber:page.orderNumber,jobReference:project.name,sheetNumber:copy?`${page.sheetNumber}.${copy+1}`:page.sheetNumber,panelNumber,stockItemType:page.stockItemType,stockItemId:page.stockItemId,stockSku:page.stockSku,sheetWidth:Number(page.sheetWidth),sheetHeight:Number(page.sheetHeight),totalPanelArea:Number(page.panelArea),panelAreaScope:"sheet",pdfPage:page.page,isRemake:page.isRemake===true,isTemplate:page.isTemplate===true,remakeReason:page.remakeReason||"",pendingOffcuts,pendingOffcut:pendingOffcuts[0]||null}));
+        for(let copy=0;copy<Number(page.quantity||1);copy++)for(const [panelIndex,panelNumber] of ids.entries())rows.push(normalizeCncInput({targetKey:page.draftKeys?.[panelIndex]+":"+copy,orderNumber:page.orderNumber,jobReference:project.name,sheetNumber:copy?`${page.sheetNumber}.${copy+1}`:page.sheetNumber,panelNumber,...(page.partCopies?.[page.draftKeys[panelIndex]]!==undefined?{copyNumber:page.partCopies[page.draftKeys[panelIndex]]}:{}),stockItemType:page.stockItemType,stockItemId:page.stockItemId,stockSku:page.stockSku,sheetWidth:Number(page.sheetWidth),sheetHeight:Number(page.sheetHeight),totalPanelArea:Number(page.panelArea),panelAreaScope:"sheet",pdfPage:page.page,isRemake:page.isRemake===true,isTemplate:page.isTemplate===true,remakeReason:page.remakeReason||"",pendingOffcuts,pendingOffcut:pendingOffcuts[0]||null}));
       }
       return {rows,error:""};
     }
@@ -16187,7 +16190,7 @@ function compareCncOrders(a, b) {
           h(Field,{label:"Project",children:h("p",{className:"mt-1 text-sm text-slate-600"},project.selected?project.name:"Select a project above")}),
           h(Field,{label:"Order number",children:h("input",{className:inputCls,value:page.orderNumber,onChange:event=>update(index,{orderNumber:event.target.value})})}),
           h(Field,{label:"Sheet number",children:h("input",{className:inputCls,value:page.sheetNumber,onChange:event=>update(index,{sheetNumber:event.target.value})})}),
-          h("div",{className:"col-span-full"},h(CncPartsEditor,{value:page.panelNumbers,rowKeys:page.draftKeys,multiple:true,label:"Parts on sheet "+page.sheetNumber,disabled:busy,areaValues:Object.fromEntries((page.draftKeys||[]).map(key=>[key,areaModel.values[key+":0"]])),onAreaChange:changePartArea,onAreaReset:resetPartArea,contextPanels:parentContext,scope:{project:project.name,orderNumber:page.orderNumber},onChange:(value,meta)=>{update(index,{panelNumbers:value,draftKeys:meta.rowKeys,partRows:meta.rows,partIssues:meta.issues});setError("");},onIssuesChange:issues=>setPages(current=>current.map((item,i)=>i===index&&JSON.stringify(item.partIssues||[])!==JSON.stringify(issues)?{...item,partIssues:issues}:item))})),
+          h("div",{className:"col-span-full"},h(CncPartsEditor,{value:page.panelNumbers,rowKeys:page.draftKeys,copyNumbers:page.partCopies,multiple:true,label:"Parts on sheet "+page.sheetNumber,disabled:busy,areaValues:Object.fromEntries((page.draftKeys||[]).map(key=>[key,areaModel.values[key+":0"]])),onAreaChange:changePartArea,onAreaReset:resetPartArea,contextPanels:parentContext,scope:{project:project.name,orderNumber:page.orderNumber},onChange:(value,meta)=>{update(index,{panelNumbers:value,draftKeys:meta.rowKeys,partRows:meta.rows,partIssues:meta.issues});setError("");},onIssuesChange:issues=>setPages(current=>current.map((item,i)=>i===index&&JSON.stringify(item.partIssues||[])!==JSON.stringify(issues)?{...item,partIssues:issues}:item))})),
           h(Field,{label:"Panel area (m²)",children:h("input",{type:"number",step:"0.01",className:inputCls,value:page.panelArea,onChange:event=>update(index,{panelArea:event.target.value})})}),
           h("div",null,h(CncStockPicker,{variants,offcuts,selected:page.stockItemType&&page.stockItemId?`${page.stockItemType}:${page.stockItemId}`:"",onSelect:stock=>update(index,{stockItemType:stock?.itemType||"",stockItemId:stock?.id||"",stockSku:stock?.sku||"",sheetWidth:stock?.width||page.sheetWidth,sheetHeight:stock?.height||page.sheetHeight})}))
         ]),
@@ -16504,7 +16507,7 @@ function compareCncOrders(a, b) {
 /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CncJobGroups, { panels: filtered, allPanels: cncPanels, query: q, onPrintOffcutLabels: isAdmin ? onPrintOffcutLabels : null, onReuploadDrawings: isAdmin && typeof onReuploadOrderIds === "function" ? setOrderToReupload : null, onResetQa: isAdmin && typeof onResetOrderQa === "function" ? setOrderQaToReset : null, renderComponentLinks: isAdmin ? renderComponentLinks : null, onCompleteSheet: view === "pending" ? setSheetToComplete : null, onRemoveScheduled: isAdmin && view === "pending" ? onRemoveScheduled : null, renderGroup: (groupPanels) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "space-y-2", children: groupPanels.map((p,i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "bg-white rounded-xl border border-neutral-200 p-3", children: [
         /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "flex items-center justify-between gap-2", children: [
           /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "min-w-0 flex flex-wrap items-center gap-2 pl-3", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "text-sm font-bold text-neutral-800 truncate", children: ["Panel ", normalizeCncInput(p).panelNumber] }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "text-sm font-bold text-neutral-800 truncate", children: ["Panel ", normalizeCncInput(p).panelNumber,p.copyNumber?" · Copy "+p.copyNumber:""] }),
             p.isRemake && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800", children: "Remake" }),
             p.isTemplate && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "shrink-0 rounded-full bg-cyan-100 px-2 py-0.5 text-[10px] font-semibold text-cyan-800", children: "Template" }),
             p.sticker&&h(CncStickerAreaNote,{panel:p,panels:cncPanels}),

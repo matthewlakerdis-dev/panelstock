@@ -66,7 +66,8 @@ function parsedOccurrences(pages,scope){
     seenPages.add(page.page);return page;
   }).sort((a,b)=>a.page-b.page);
   for(const page of sorted){
-    const number=page.page,ids=page.panelIds??[];
+    const number=page.page,instances=page.panelInstances,ids=instances===undefined?page.panelIds??[]:Array.isArray(instances)?instances.map(row=>row?.panelNumber):null;
+    if(instances!==undefined)check(Array.isArray(instances)&&instances.every(row=>row&&Number.isSafeInteger(row.copyNumber)&&row.copyNumber>=1&&row.copyNumber<=MAX_ROWS),'The analysed PDF contains invalid physical copy identities');
     check(Array.isArray(ids)&&ids.length<=MAX_ROWS,'The analysed PDF contains an invalid panel ID list');
     check(page.orderNumber===undefined||page.orderNumber===null||typeof page.orderNumber==='string'||Number.isSafeInteger(page.orderNumber),'The analysed PDF contains an invalid order header');
     check(page.sheetNumber===undefined||page.sheetNumber===null||typeof page.sheetNumber==='string'||Number.isSafeInteger(page.sheetNumber),'The analysed PDF contains an invalid sheet header');

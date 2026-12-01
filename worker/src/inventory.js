@@ -74,6 +74,7 @@ export function validateRecord(field, value, id) {
     if(value.sheetHeight!==undefined)check(dimension(value.sheetHeight),'Invalid CNC sheet height');
     if(value.totalPanelArea!==undefined)check(typeof value.totalPanelArea==='number'&&Number.isFinite(value.totalPanelArea)&&value.totalPanelArea>0&&value.totalPanelArea<=1000000,'Invalid CNC panel area');
     if(value.panelAreaScope!==undefined)check(['panel','sheet'].includes(value.panelAreaScope)&&dimension(value.totalPanelArea),'Invalid CNC panel area scope');
+    if(value.copyNumber!==undefined)check(Number.isSafeInteger(value.copyNumber)&&value.copyNumber>=1&&value.copyNumber<=500,'Invalid CNC panel copy number');
     if(value.pdfRevision!==undefined)check(Number.isSafeInteger(value.pdfRevision)&&value.pdfRevision>0,'Invalid CNC PDF revision');
     if(value.pendingOffcut!==undefined&&value.pendingOffcut!==null)check(plain(value.pendingOffcut)&&dimension(value.pendingOffcut.length)&&dimension(value.pendingOffcut.width)&&value.pendingOffcut.status==='pending'&&['cnc-pdf','manual'].includes(value.pendingOffcut.source),'Invalid proposed off-cut');
     if(value.pendingOffcut?.dimensionOrder!==undefined)check(value.pendingOffcut.dimensionOrder==='sheet','Invalid proposed off-cut dimension order');

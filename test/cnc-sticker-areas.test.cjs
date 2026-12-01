@@ -110,3 +110,15 @@ test('an account change while parsing cannot attach old-account m² to the new s
 test('replacing the source resets approval and malformed partial PDFs remain attached but blocked',async t=>{
  let result=parsed();const v=view(t,async()=>result);await v.settle();await upload(v);await confirm(v);result=parsed([label('label-a','A',{areaM2:2})],{source:{...source,sha256:'b'.repeat(64),fileName:'new.pdf'}});await upload(v,{...file,name:'new.pdf'});assert.equal(v.latest.ready,false);assert.equal(v.latest.review,null);assert.equal(v.latest.areaSuggestions.entries[0].areaM2,2);await confirm(v);assert.equal(v.latest.review.source.sha256,'b'.repeat(64));result={source,rows:[label(),{page:2,error:'Unreadable main area'}]};await upload(v);assert.equal(v.latest.attached,true);assert.equal(v.latest.ready,false);assert.equal(v.latest.review,null);assert.equal(v.latest.areaSuggestions,null);assert.match(words(v.draw()),/Unreadable main area/);
 });
+
+test('explicit QTY assigns each per-piece area once and quantity mismatch cannot autofill copies',()=>{
+ const input=parsed([label('repeat','A',{quantity:3,areaM2:.02})]),rows=[1,2,3].map(copyNumber=>row('copy-'+copyNumber,'A','1',{copyNumber}));
+ assert.equal(input.rows.length,3);assert.deepEqual(api.normalizeSource(input),input,'expanded labels normalize without multiplying again');
+ const suggestions=api.reviewDrafts(rows,scope,input).suggestions,value=api.reviewDrafts(rows,scope,input,suggestions);
+ assert.equal(value.ready,true);assert.equal(value.entries.length,3);assert.equal(value.totalArea,.06);
+ assert.equal(new Set(value.entries.map(entry=>entry.labelId)).size,3);assert.equal(new Set(value.entries.map(entry=>entry.targetKey)).size,3);
+ assert.deepEqual(api.reviewDrafts(rows.slice(0,2),scope,input).suggestions,{});
+ assert.equal(api.reviewDrafts(rows.slice(0,2),scope,input).ready,false);
+ assert.equal(api.draftSignature(rows,scope)===api.draftSignature(rows.map((row,i)=>i===0?{...row,copyNumber:4}:row),scope),false);
+ const caps=rows.map((row,index)=>({...row,targetKey:'cap-'+index,panelNumber:'A EP-L'}));assert.deepEqual(api.reviewDrafts(caps,scope,input).suggestions,{});
+});
