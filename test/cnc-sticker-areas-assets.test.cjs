@@ -14,8 +14,10 @@ test('both scheduling upload forms use the m² helper while the legacy assembly 
  assert.doesNotMatch(app,/PanelStockCncStickerReview\?\.View/);
  assert.match(html,/<script src="cnc-sticker-review\.js\?/);assert.ok(fs.existsSync(path.join(root,'cnc-sticker-review.js')));
 });
-if(mobile)test('mobile loader and entry URLs request the updated area-only app',()=>{
+if(mobile)test('mobile loader and entry URLs request the updated CNC import app',()=>{
  const loader=fs.readFileSync(path.join(root,'panelstock-app-loader.js'),'utf8');
  assert.equal((loader.match(/sticker-area-only=20261201/g)||[]).length,2);
+ assert.equal((loader.match(/cnc-default-stock=20261201/g)||[]).length,2);
+ assert.match(html,/panelstock-app-loader\.js\?[^"']*cnc-default-stock=20261201/);
  assert.match(html,/panelstock-app-loader\.js\?[^"']*sticker-area-only=20261201/);
 });

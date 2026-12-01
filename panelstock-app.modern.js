@@ -16053,8 +16053,19 @@ function compareCncOrders(a, b) {
     const offcuts=candidates.map(item=>({length:item.width,width:item.height,dimensionOrder:"sheet",edge:item.edge,rectangle:{x:item.x,y:item.y,width:item.width,height:item.height},cutEdges:item.cutEdges,cutEdgeAllowance:allowance,minimumOffcutSize:minimum,layout:{...layout},confidence:"high"})).sort((a,b)=>b.length*b.width-a.length*a.width);
     return {fits:true,offcut:offcuts[0]||null,offcuts};
   }
-  function cncPdfStockMatch(page, choices) {
+  function cncPdfStockMatch(page, choices, profile = null) {
     const normal=value=>String(value||"").normalize("NFKC").trim().replace(/\s+/g," ").toLowerCase();
+    if(profile){
+      // A default describes one actual stock family, never a fallback colour.
+      // Explicit offcut drawings still need their own physical offcut selection.
+      if(normal(page.stockType)==="offcut")return null;
+      const material=normal(profile.material),finish=normal(profile.color||profile.colour||profile.finish),thickness=Number(profile.thickness),width=Number(Object.hasOwn(page,"drawingSheetWidth")?page.drawingSheetWidth:page.sheetWidth),height=Number(Object.hasOwn(page,"drawingSheetHeight")?page.drawingSheetHeight:page.sheetHeight);
+      if(!material||!finish||!(thickness>0&&width>0&&height>0))return null;
+      const printedThickness=page.thickness??normal(page.material).match(/\b(\d+(?:\.\d+)?)\s*mm\b/)?.[1];
+      if(printedThickness!==undefined&&printedThickness!==null&&String(printedThickness).trim()!==""&&!(Number(printedThickness)>0&&Number(printedThickness)===thickness))return null;
+      const matches=choices.filter(item=>item.itemType!=="offcut"&&Number(item.qty)>0&&normal(item.material)===material&&normal(item.color||item.colour||item.finish)===finish&&Number(item.thickness)===thickness&&Math.max(Number(item.width),Number(item.height))===Math.max(width,height)&&Math.min(Number(item.width),Number(item.height))===Math.min(width,height));
+      return matches.length===1?matches[0]:null;
+    }
     const printed=normal(page.material), thicknessMatch=printed.match(/\b(\d+(?:\.\d+)?)\s*mm\b/);
     const material=printed.replace(/\b\d+(?:\.\d+)?\s*mm\b/g,"").trim(),finish=normal(page.finish||page.color||page.colour);
     const thickness=Number(page.thickness||thicknessMatch?.[1]);
@@ -16067,10 +16078,29 @@ function compareCncOrders(a, b) {
     const h=import_react.createElement,[pages,setPages]=useState([]),[busy,setBusy]=useState(false),[error,setError]=useState(""),[fileName,setFileName]=useState(""),[removed,setRemoved]=useState([]),[project,setProject]=useState({name:"",selected:false});
 
     const [stickerState,setStickerState]=useState({attached:false,ready:true,review:null}),saving=useRef(false),[clearSignature,setClearSignature]=useState("");
-    const [areaInputs,setAreaInputs]=useState({}),areaSession=useRef({active:true,version:0,keys:new Set(),values:{}});
-    useEffect(()=>{areaSession.current.active=true;return()=>{areaSession.current.active=false;areaSession.current.version++;};},[]);
+    const [defaultStock,setDefaultStock]=useState(null);
+    const [areaInputs,setAreaInputs]=useState({}),areaSession=useRef({active:true,version:0,keys:new Set(),values:{}}),stockSession=useRef({active:true,version:0,profile:null,choices:[]});
+    useEffect(()=>{areaSession.current.active=true;stockSession.current.active=true;return()=>{areaSession.current.active=false;areaSession.current.version++;stockSession.current.active=false;stockSession.current.version++;};},[]);
     const stickerView=globalThis.PanelStockCncStickerAreas?.View;
-    const choices=[...variants,...offcuts].filter(item=>item.qty>0);
+    const choices=[...variants.map(item=>({...item,itemType:"variant"})),...offcuts.map(item=>({...item,itemType:"offcut"}))].filter(item=>item.qty>0);
+    const stockNormal=value=>String(value||"").normalize("NFKC").trim().replace(/\s+/g," ").toLowerCase();
+    const stockProfiles=(()=>{const groups=new Map();for(const item of variants){const material=stockNormal(item.material),color=stockNormal(item.color||item.colour||item.finish),thickness=Number(item.thickness);if(!material||!color||!(thickness>0))continue;const key=JSON.stringify([material,color,thickness]),existing=groups.get(key);if(existing)existing.hasStock=existing.hasStock||Number(item.qty)>0;else groups.set(key,{key,material:item.material,color:item.color||item.colour||item.finish,thickness,label:`${item.color||item.colour||item.finish} · ${item.material} · ${thickness} mm`,hasStock:Number(item.qty)>0});}return [...groups.values()].sort((a,b)=>a.label.localeCompare(b.label,"en-AU",{numeric:true}));})();
+    stockSession.current.profile=defaultStock;stockSession.current.choices=choices;
+    function applyDefaultStock(page,profile,available){
+      if(page.stockSelectionSource==="manual")return page;
+      const originalWidth=Object.hasOwn(page,"drawingSheetWidth")?page.drawingSheetWidth:page.sheetWidth,originalHeight=Object.hasOwn(page,"drawingSheetHeight")?page.drawingSheetHeight:page.sheetHeight,stock=cncPdfStockMatch({...page,sheetWidth:originalWidth,sheetHeight:originalHeight},available,profile);
+      const size=`${Math.max(Number(originalWidth),Number(originalHeight))} × ${Math.min(Number(originalWidth),Number(originalHeight))} mm`;
+      const printedThickness=page.thickness??stockNormal(page.material).match(/\b(\d+(?:\.\d+)?)\s*mm\b/)?.[1],thicknessConflict=profile&&printedThickness!==undefined&&printedThickness!==null&&String(printedThickness).trim()!==""&&!(Number(printedThickness)>0&&Number(printedThickness)===Number(profile.thickness));
+      const issue=!profile||stock?"":stockNormal(page.stockType)==="offcut"?"This drawing specifies offcut stock. Select the offcut for this sheet manually.":thicknessConflict?`Review the drawing thickness (${printedThickness} mm) against the default stock item (${profile.thickness} mm). Select stock for this sheet manually.`:`The default stock item has no unique stocked SKU matching the drawn ${size} size. Select stock for this sheet manually.`;
+      return {...page,stockItemType:stock?.id?stock.itemType||"variant":"",stockItemId:stock?.id||"",stockSku:stock?.sku||"",sheetWidth:originalWidth,sheetHeight:originalHeight,stockSelectionSource:"auto",defaultStockIssue:issue};
+    }
+    function chooseDefaultStock(value){
+      let profile=null;
+      if(value){profile=stockProfiles.find(item=>item.key===value)||(stockSession.current.profile?.key===value?stockSession.current.profile:null);if(!profile){try{const [material,color,thickness]=JSON.parse(value);if(typeof material==="string"&&material&&typeof color==="string"&&color&&Number(thickness)>0)profile={key:value,material,color,thickness:Number(thickness),label:`${color} · ${material} · ${thickness} mm`,hasStock:false};}catch{}}if(!profile){setError("The default stock item is no longer listed. Choose it again or clear the default.");return;}}
+      stockSession.current.profile=profile;setDefaultStock(profile);setPages(current=>current.map(page=>applyDefaultStock(page,profile,stockSession.current.choices)));setRemoved(current=>current.map(item=>({...item,page:applyDefaultStock(item.page,profile,stockSession.current.choices)})));setError("");
+    }
+    const stockChoiceSignature=JSON.stringify(choices.map(item=>[item.itemType,item.id,item.sku,stockNormal(item.material),stockNormal(item.color||item.colour||item.finish),Number(item.thickness),Number(item.width),Number(item.height),Number(item.qty)]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))));
+    useEffect(()=>{const latest=stockSession.current;setPages(current=>current.map(page=>applyDefaultStock(page,latest.profile,latest.choices)));setRemoved(current=>current.map(item=>({...item,page:applyDefaultStock(item.page,latest.profile,latest.choices)})));},[stockChoiceSignature]);
     const proposals=page=>Array.isArray(page.proposedOffcuts)?page.proposedOffcuts:page.proposedOffcut?[page.proposedOffcut]:[];
     const reviewOffcuts=items=>{const whole=items.map(cncWholeOffcutProposal).filter(Boolean);return (whole.length?whole:[{}]).slice(0,20).map(item=>({...item,length:item.length||"",width:item.width||"",keep:false}));};
     const recutPatch=(page,stock)=>{
@@ -16082,7 +16112,8 @@ function compareCncOrders(a, b) {
     const update=(index,patch)=>setPages(current=>current.map((page,i)=>{
       if(i!==index)return page;
       let next=patch;
-      if(patch.panelNumbers!==undefined&&patch.panelNumbers!==page.panelNumbers&&patch.draftKeys===undefined)next={...patch,draftKeys:String(patch.panelNumbers).split(",").map(value=>value.trim()).filter(Boolean).map(()=>"draft:"+Date.now().toString(36)+Math.random().toString(36).slice(2))};
+      if(patch.stockItemId!==undefined||patch.sheetWidth!==undefined||patch.sheetHeight!==undefined)next={...next,stockSelectionSource:"manual",defaultStockIssue:""};
+      if(patch.panelNumbers!==undefined&&patch.panelNumbers!==page.panelNumbers&&patch.draftKeys===undefined)next={...next,draftKeys:String(patch.panelNumbers).split(",").map(value=>value.trim()).filter(Boolean).map(()=>"draft:"+Date.now().toString(36)+Math.random().toString(36).slice(2))};
       // Classification does not alter the drawn cuts or the reviewed leftovers.
       // Stock records can store equivalent sheet dimensions in either order.
       const dimensions=value=>[Math.max(Number(value.sheetWidth),Number(value.sheetHeight)),Math.min(Number(value.sheetWidth),Number(value.sheetHeight))];
@@ -16094,14 +16125,16 @@ function compareCncOrders(a, b) {
     function removeSheet(index){if(busy)return;setRemoved(current=>[...current,{page:pages[index],index}]);setPages(current=>current.filter((_,i)=>i!==index));setError("");}
     function undoRemoval(){const last=removed[removed.length-1];if(!last||busy)return;setPages(current=>{const next=[...current];next.splice(Math.min(last.index,next.length),0,last.page);return next;});setRemoved(current=>current.slice(0,-1));setError("");}
     async function analyse(event){
-      const file=event.target.files?.[0];if(!file)return;setFileName(file.name);
-      if(file.type!=="application/pdf"||file.size>8*1024*1024){setError("Choose a PDF under 8 MB.");return;}
+      const file=event.target.files?.[0];if(!file)return;const version=++stockSession.current.version;setFileName(file.name);
+      if(file.type!=="application/pdf"||file.size>8*1024*1024){setBusy(false);setError("Choose a PDF under 8 MB.");return;}
       setBusy(true);setError("");setPages([]);setRemoved([]);setStickerState({attached:false,ready:true,review:null});setAreaInputs({});areaSession.current.version++;areaSession.current.keys=new Set();areaSession.current.values={};
       try{
         const pdf=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(file);}),response=await PanelStock.apiFetch(BAKED_WORKER_URL+"/cnc-pdf/analyse",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pdf})}),result=await response.json();
         if(!response.ok)throw Error(result.error||"The CNC PDF could not be analysed.");
-        setPages(expandCncPdfSheets(result.pages||[]).map(page=>{const stock=cncPdfStockMatch(page,choices),detectedIds=globalThis.PanelStockCncPartRows?.split?.((page.panelIds||[]).join(", "))||page.panelIds||[];return {...page,drawingSheetWidth:page.sheetWidth,drawingSheetHeight:page.sheetHeight,jobReference:"",panelNumbers:detectedIds.join(", "),draftKeys:detectedIds.map(()=>"draft:"+Date.now().toString(36)+Math.random().toString(36).slice(2)),stockItemType:stock?.id?(offcuts.some(value=>value.id===stock.id)?"offcut":"variant"):"",stockItemId:stock?.id||"",stockSku:stock?.sku||"",offcutRows:reviewOffcuts(proposals(page))};}));
-      }catch(reason){setError(reason.message||"The CNC PDF could not be analysed.");}finally{setBusy(false);}
+        if(!stockSession.current.active||stockSession.current.version!==version)return;
+        const latest=stockSession.current;
+        setPages(expandCncPdfSheets(result.pages||[]).map(page=>{const detectedIds=globalThis.PanelStockCncPartRows?.split?.((page.panelIds||[]).join(", "))||page.panelIds||[],draft={...page,drawingSheetWidth:page.sheetWidth,drawingSheetHeight:page.sheetHeight,jobReference:"",panelNumbers:detectedIds.join(", "),draftKeys:detectedIds.map(()=>"draft:"+Date.now().toString(36)+Math.random().toString(36).slice(2)),offcutRows:reviewOffcuts(proposals(page))};return applyDefaultStock(draft,latest.profile,latest.choices);}));
+      }catch(reason){if(stockSession.current.active&&stockSession.current.version===version)setError(reason.message||"The CNC PDF could not be analysed.");}finally{if(stockSession.current.active&&stockSession.current.version===version)setBusy(false);}
     }
     useEffect(()=>{if(initialFile)void analyse({target:{files:[initialFile]}});},[initialFile]);
     function review(){
@@ -16114,6 +16147,7 @@ function compareCncOrders(a, b) {
         const ids=globalThis.PanelStockCncPartRows.split(page.panelNumbers);
         if(!Array.isArray(page.draftKeys)||page.draftKeys.length!==ids.length||new Set(page.draftKeys).size!==ids.length||page.draftKeys.some(key=>typeof key!=="string"||!key))return {rows:[],error:`PDF page ${page.page}: review the part IDs before saving.`};
         if(page.recutSheetError)return {rows,error:`PDF page ${page.page}: ${page.recutSheetError}`};
+        if(page.defaultStockIssue&&!page.stockItemId)return {rows,error:`PDF page ${page.page}: ${page.defaultStockIssue}`};
         if(!page.orderNumber||!page.sheetNumber||!page.stockItemId||!ids.length||!(Number(page.panelArea)>0))return {rows,error:"Review every page and select its stock sheet, panel IDs and panel area."};
         if(page.isRemake&&!String(page.remakeReason||"").trim())return {rows,error:`PDF page ${page.page}: enter a reason for the remake.`};
         const selected=page.offcutRows.filter(item=>item.keep),sheetLength=Math.max(Number(page.sheetWidth),Number(page.sheetHeight)),sheetWidth=Math.min(Number(page.sheetWidth),Number(page.sheetHeight));
@@ -16138,7 +16172,10 @@ function compareCncOrders(a, b) {
     function submit(){if(busy||saving.current)return;if(reviewed.error||plan.error){setError(reviewed.error||plan.error);return;}if(stickerState.attached&&(!stickerState.ready||stickerState.review?.signature!==globalThis.PanelStockCncStickerAreas?.draftSignature?.(stickerRows,{project:project.name,orderNumber:String(pages[0]?.orderNumber||"")}))){setError("Review the matched panel m², or remove the sticker PDF before scheduling.");return;}if(clearPlan.blocked||(clearPlan.panelIds.length&&clearSignature!==clearPlan.signature)){setError(clearPlan.blocked?clearPlan.message:"Confirm clearing the previous assembly sticker assignments before saving.");return;}saving.current=true;try{if(onSave(stickerRows,{replacePending:true,clearStickerPanelIds:clearPlan.panelIds,clearStickerSignature:clearPlan.signature})===false)return;onClose();}finally{saving.current=false;}}
     return h("div",null,[
       h(PageHeading,{icon:h(Upload,{size:22}),title:"Import CNC program PDF",subtitle:"Choose a project, upload one complete order PDF, review every detected sheet, then save it to the CNC schedule. Matching pending panels will be updated; completed panels are protected."}),
-      h("div",{className:"rounded-xl border border-slate-300 bg-white p-5"},h(CncProjectPicker,{value:project.name,required:true,strict:true,onChange:(name,selected)=>{setProject({name,selected:!!selected});setError("");}})),
+      h("div",{className:"rounded-xl border border-slate-300 bg-white p-5 grid gap-4 sm:grid-cols-2"},[
+        h(CncProjectPicker,{value:project.name,required:true,strict:true,onChange:(name,selected)=>{setProject({name,selected:!!selected});setError("");}}),
+        h("label",{className:"block min-w-0 text-xs font-semibold text-slate-600"},["Default stock item (optional)",h("select",{"aria-label":"Default stock item",className:inputCls+" mt-1 w-full",value:defaultStock?.key||"",onChange:event=>chooseDefaultStock(event.target.value)},[h("option",{value:""},"Use stock details printed in the drawings"),defaultStock&&!stockProfiles.some(item=>item.key===defaultStock.key)&&h("option",{value:defaultStock.key,disabled:true},defaultStock.label+" (not currently listed)"),...stockProfiles.map(profile=>h("option",{key:profile.key,value:profile.key,disabled:!profile.hasStock},profile.label+(!profile.hasStock?" (no stock)":"")))]),h("span",{className:"mt-1 block text-xs font-normal text-slate-500"},"Choose a material, colour and thickness once. Each sheet uses its drawn size; manual sheet choices are kept.")])
+      ]),
       h("div",{className:"mt-4 rounded-xl border border-slate-300 bg-white p-5"},[
         h("div",{className:"flex flex-wrap items-center gap-3"},[h("label",{className:"inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"},[h(Upload,{size:16}),busy?"Analysing…":fileName?"Choose another PDF":"Choose PDF",h("input",{type:"file",accept:"application/pdf",onChange:analyse,disabled:busy,className:"sr-only"})]),fileName&&h("span",{className:"min-w-0 truncate text-sm text-slate-500"},fileName)]),
         busy&&h("p",{className:"mt-3 text-sm text-slate-500"},"Analysing every page…"),error&&h("p",{role:"alert",className:"mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700"},error),
@@ -16154,6 +16191,7 @@ function compareCncOrders(a, b) {
           h(Field,{label:"Panel area (m²)",children:h("input",{type:"number",step:"0.01",className:inputCls,value:page.panelArea,onChange:event=>update(index,{panelArea:event.target.value})})}),
           h("div",null,h(CncStockPicker,{variants,offcuts,selected:page.stockItemType&&page.stockItemId?`${page.stockItemType}:${page.stockItemId}`:"",onSelect:stock=>update(index,{stockItemType:stock?.itemType||"",stockItemId:stock?.id||"",stockSku:stock?.sku||"",sheetWidth:stock?.width||page.sheetWidth,sheetHeight:stock?.height||page.sheetHeight})}))
         ]),
+        page.defaultStockIssue&&h("p",{role:"alert",className:"text-sm text-amber-900"},page.defaultStockIssue),
         h(CncPanelTypeFields,{value:page,onChange:patch=>update(index,patch)}),
         h("div",{className:"space-y-3"},page.offcutRows.map((item,offcutIndex)=>h("div",{key:offcutIndex,className:"rounded-lg bg-cyan-50 border border-cyan-200 p-3"},[
           h("label",{className:"flex items-center gap-2 text-sm font-semibold text-cyan-900"},[h("input",{type:"checkbox",checked:!!item.keep,disabled:busy,"aria-label":`Keep offcut for sheet ${page.sheetNumber}${offcutIndex?` offcut ${offcutIndex+1}`:""}`,onChange:event=>updateOffcut(index,offcutIndex,{keep:event.target.checked})}),page.offcutRows.length>1?`Keep offcut ${offcutIndex+1}`:"Keep this offcut"]),
