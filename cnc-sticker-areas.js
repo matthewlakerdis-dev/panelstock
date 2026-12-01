@@ -79,18 +79,17 @@
   }
   function View({React,rows,scope,base,onChange}){
     const h=React.createElement,[parsed,setParsed]=React.useState(null),[decisions,setDecisions]=React.useState({}),[fileName,setFileName]=React.useState(''),[busy,setBusy]=React.useState(false),[error,setError]=React.useState(''),[message,setMessage]=React.useState(''),[orderConfirmed,setOrderConfirmed]=React.useState(false),[approval,setApproval]=React.useState(null),[detailsOpen,setDetailsOpen]=React.useState(false);
-    const identity=owner(),session=React.useRef({active:true,version:0,busy:false,owner:identity}),latest=React.useRef(null),previousProblems=React.useRef([]),signature=draftSignature(rows,scope);latest.current={rows,scope,signature};
+    const identity=owner(),session=React.useRef({active:true,version:0,busy:false,owner:identity}),latest=React.useRef(null),signature=draftSignature(rows,scope);latest.current={rows,scope,signature};
     const draft=parsed?reviewDrafts(rows,scope,parsed,decisions):null;
     const waiting=parsed?(!text(scope?.project,120)?'Choose a project above to match the printed panel m².':!text(scope?.orderNumber,200)?'Enter the order number to match the printed panel m².':!draft.targets.length?'Add one full main-panel ID and sheet number per scheduling row to match the printed m².':''):'';
     const confirmed=!!approval&&approval.signature===signature&&approval.owner===identity,ready=!waiting&&!!draft?.ready&&confirmed&&(!draft.orderMismatch||orderConfirmed);
     React.useEffect(()=>{session.current.active=true;return()=>{session.current.active=false;++session.current.version;};},[]);
     React.useEffect(()=>{
       setApproval(null);setOrderConfirmed(false);
-      if(session.current.owner!==identity){++session.current.version;session.current.owner=identity;session.current.busy=false;setParsed(null);setDecisions({});setFileName('');setBusy(false);setError('');setMessage('');setDetailsOpen(false);previousProblems.current=[];}
+      if(session.current.owner!==identity){++session.current.version;session.current.owner=identity;session.current.busy=false;setParsed(null);setDecisions({});setFileName('');setBusy(false);setError('');setMessage('');setDetailsOpen(false);}
       else if(parsed)setDecisions(reviewDrafts(rows,scope,parsed,{}).suggestions);
     },[signature,identity]);
-    const problems=draft&&!waiting?[...draft.issues,...(draft.orderMismatch&&!orderConfirmed?['Confirm the printed order before using these areas.']:[])]:[],problemKey=JSON.stringify(problems.slice().sort());
-    React.useEffect(()=>{const previous=new Set(previousProblems.current);if(problems.some(problem=>!previous.has(problem)))setDetailsOpen(true);previousProblems.current=problems;},[problemKey,parsed]);
+    const problems=draft&&!waiting?[...draft.issues,...(draft.orderMismatch&&!orderConfirmed?['Confirm the printed order before using these areas.']:[])]:[];
     const changeKey=JSON.stringify([signature,parsed?.source,decisions,ready,busy,error,fileName,orderConfirmed,identity]);
     React.useEffect(()=>{
       const attached=!!fileName,areaSuggestions=parsed&&!waiting?{source:parsed.source,scope:{project:scope.project,orderNumber:scope.orderNumber},scopeConfirmed:!draft.orderMismatch||orderConfirmed,entries:draft.entries.map(entry=>({...entry}))}:null;
@@ -99,7 +98,7 @@
     async function chooseFile(event){
       const file=event.target.files?.[0];event.target.value='';if(!file||session.current.busy)return;
       const version=++session.current.version,startedOwner=owner(),current=()=>session.current.active&&session.current.version===version&&owner()===startedOwner;
-      session.current.busy=true;setBusy(true);setFileName(file.name);setParsed(null);setDecisions({});setApproval(null);setOrderConfirmed(false);setDetailsOpen(false);previousProblems.current=[];setError('');setMessage('Reading panel m²…');onChange({attached:true,ready:false,review:null,areaSuggestions:null});
+      session.current.busy=true;setBusy(true);setFileName(file.name);setParsed(null);setDecisions({});setApproval(null);setOrderConfirmed(false);setDetailsOpen(false);setError('');setMessage('Reading panel m²…');onChange({attached:true,ready:false,review:null,areaSuggestions:null});
       try{
         check(typeof root.PanelStockCncStickerParser?.extractAreasPdf==='function','Sticker m² reading is unavailable. Refresh PanelStock and try again.');
         const result=normalizeSource(await root.PanelStockCncStickerParser.extractAreasPdf(file,base,value=>{if(current())setMessage(value);}));
@@ -107,7 +106,7 @@
       }catch(failure){if(current()){setError(failure.message||'The sticker m² could not be read.');setMessage('');}}
       finally{if(current()){session.current.busy=false;setBusy(false);}}
     }
-    function remove(){if(session.current.busy)return;++session.current.version;setParsed(null);setDecisions({});setFileName('');setError('');setMessage('');setApproval(null);setOrderConfirmed(false);setDetailsOpen(false);previousProblems.current=[];onChange({attached:false,ready:true,review:null,areaSuggestions:null});}
+    function remove(){if(session.current.busy)return;++session.current.version;setParsed(null);setDecisions({});setFileName('');setError('');setMessage('');setApproval(null);setOrderConfirmed(false);setDetailsOpen(false);onChange({attached:false,ready:true,review:null,areaSuggestions:null});}
     function choose(id,value){if(session.current.busy)return;setDecisions(previous=>({...previous,[id]:value}));setApproval(null);}
     function confirm(event){if(!event.target.checked){setApproval(null);return;}if(session.current.busy||waiting||!draft?.ready||draft.orderMismatch&&!orderConfirmed)return;setApproval({signature,owner:identity});}
     const button='rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700',targetName=target=>`Sheet ${target.sheetNumber} · ${target.panelNumber}`;
@@ -121,9 +120,10 @@
       message&&!parsed&&h('p',{role:'status',className:'mt-2 text-sm text-slate-700'},message),error&&h('p',{role:'alert',className:'mt-2 text-sm text-red-700'},error),
       draft&&h(React.Fragment,null,
         h('p',{role:'status','aria-label':'Sticker import summary',className:'mt-3 text-sm font-semibold text-slate-800'},importSummary),
+        problems.length>0&&h('p',{role:'status','aria-label':'Sticker match review notice',className:'mt-2 text-sm text-amber-900'},'Review needed. Open View details to check the sticker matches.'),
         waiting?h('p',{role:'status','aria-label':'Sticker matching guidance',className:'mt-3 rounded-lg bg-cyan-50 p-3 text-sm text-cyan-900'},waiting):h(React.Fragment,null,
           h('details',{'aria-label':'Sticker match details',open:detailsOpen,onToggle:event=>{if(event.target!==event.currentTarget)return;const open=event.currentTarget.open;setDetailsOpen(current=>current===open?current:open);},className:'mt-3 rounded-lg border border-slate-200 p-3'},
-            h('summary',{className:'text-sm font-semibold text-slate-800'},problems.length?'Review matches':'View details'),
+            h('summary',{className:'text-sm font-semibold text-slate-800'},'View details'),
             h('p',{className:'mt-3 text-sm font-semibold text-slate-800'},`Target: ${scope.project||'Choose project'} · Order ${scope.orderNumber||'—'}`),
             draft.labels.map(label=>{const matches=draft.targets.filter(target=>normal(target.panelNumber)===normal(label.reference)),hint=!matches.length?'No row has this full main-panel ID. Correct the ID in the schedule, or leave this label out.':matches.length>1?'This ID occurs on more than one scheduling row. Choose the exact sheet and physical panel.':'';
               return h('article',{key:label.labelId,className:'mt-3 rounded-lg border border-slate-200 p-3'},
