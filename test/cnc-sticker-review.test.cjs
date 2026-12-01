@@ -83,7 +83,7 @@ test('materialization rejects missing confirmation, changed drafts and missing o
 test('equal printed areas on distinct main panels remain additive rather than being deduplicated by value',()=>{
  const rows=[draft('a','A'),draft('b','B')],input=parsed([main('source-a','A',{caps:[]}),main('source-b','B',{caps:[]})]),value=api.reviewDrafts(rows,scope,input,{'source-a':'a','source-b':'b'});assert.equal(value.ready,true,messages(value));assert.equal(value.entries.length,2);assert.equal(value.totalArea,1.237*2);
 });
-test('printed scope discrepancies remain visible and another order’s draft is never an automatic target',()=>{
+test('printed order discrepancies remain visible and another order’s draft is never an automatic target',()=>{
  const rows=[draft('local','PANEL-A13'),draft('foreign','OTHER','1',{jobReference:'OTHER JOB',orderNumber:'OTHER ORDER'})],input=parsed([main('main','PANEL-A13',{project:'DIFFERENT PRINTED JOB',order:'2',caps:[]})]),value=api.reviewDrafts(rows,scope,input,{main:'local'});assert.equal(value.scopeMismatch,true);assert.ok(value.warnings.length);
  const other=api.reviewDrafts(rows,scope,parsed([main('foreign-label','OTHER',{caps:[]})]),{'foreign-label':'foreign'});assert.equal(other.suggestions['foreign-label'],undefined);assert.equal(other.ready,false);assert.ok(other.issues.length);assert.equal(other.entries.some(entry=>entry.targetKey==='foreign'),false);
 });
@@ -122,10 +122,10 @@ test('draft reordering preserves a reviewed decision, while edited panel identit
  const v=view(t);await v.settle();await upload(v);await confirm(v);const original=v.latest.review.signature;v.props.rows=v.props.rows.slice().reverse();await v.settle();assert.equal(v.latest.ready,true);assert.equal(v.latest.review.signature,original);
  v.props.rows=v.props.rows.map(row=>row.targetKey==='draft-main'?{...row,panelNumber:'CHANGED-MAIN'}:row);await v.settle();assert.equal(v.latest.ready,false);assert.equal(v.latest.review,null);assert.equal(input(v,'Scheduling row for label-main').value,'');assert.equal(input(v,'Confirm reviewed sticker areas and cap links').checked,false);assert.equal(input(v,'Confirm reviewed sticker areas and cap links').disabled,true);
 });
-test('printed project/order mismatches require a separate acknowledgement followed by review confirmation',async t=>{
+test('printed order mismatches require a separate acknowledgement followed by review confirmation',async t=>{
  const nextScope={project:'Selected project',orderNumber:'2'},v=view(t,async()=>parsed(),{scope:nextScope,rows:targets().map(row=>({...row,jobReference:nextScope.project,orderNumber:nextScope.orderNumber}))});await v.settle();await upload(v);assert.equal(v.latest.ready,false);assert.equal(input(v,'Confirm reviewed sticker areas and cap links').disabled,true);
- await change(v,'Confirm sticker project and order mismatch',true,true);assert.equal(v.latest.ready,false);assert.equal(input(v,'Confirm reviewed sticker areas and cap links').checked,false);await confirm(v);assert.equal(v.latest.ready,true);assert.deepEqual(v.latest.review.scope,nextScope);
- v.props.scope={...nextScope,orderNumber:'3'};v.props.rows=v.props.rows.map(row=>({...row,orderNumber:'3'}));await v.settle();assert.equal(v.latest.ready,false);assert.equal(input(v,'Confirm sticker project and order mismatch').checked,false);assert.equal(input(v,'Confirm reviewed sticker areas and cap links').checked,false);
+ await change(v,'Confirm sticker order mismatch',true,true);assert.equal(v.latest.ready,false);assert.equal(input(v,'Confirm reviewed sticker areas and cap links').checked,false);await confirm(v);assert.equal(v.latest.ready,true);assert.deepEqual(v.latest.review.scope,nextScope);
+ v.props.scope={...nextScope,orderNumber:'3'};v.props.rows=v.props.rows.map(row=>({...row,orderNumber:'3'}));await v.settle();assert.equal(v.latest.ready,false);assert.equal(input(v,'Confirm sticker order mismatch').checked,false);assert.equal(input(v,'Confirm reviewed sticker areas and cap links').checked,false);
 });
 test('a failed PDF stays attached and blocks scheduling until it is successfully reviewed or explicitly removed',async t=>{
  const v=view(t,async()=>{throw Error('No readable panel header');});await v.settle();const all=await upload(v);assert.equal(v.latest.attached,true);assert.equal(v.latest.ready,false);assert.equal(v.latest.review,null);assert.match(words(all),/No readable panel header/);assert.equal(v.draw().some(node=>node['aria-label']==='Scheduling row for label-main'),false);
@@ -214,4 +214,33 @@ test('losing the selected project invalidates an approved review and retaining t
  let reads=0;const v=view(t,async()=>{reads++;return parsed();});await v.settle();await upload(v);await confirm(v);assert.equal(v.latest.ready,true);const old=v.latest.review;
  v.props.scope={project:'',orderNumber:scope.orderNumber};v.props.rows=targets().map(row=>({...row,jobReference:''}));await v.settle();assert.equal(v.latest.attached,true);assert.equal(v.latest.ready,false);assert.equal(v.latest.review,null);assert.equal(v.latest.areaSuggestions,null);assert.equal(v.draw().some(node=>node['aria-label']==='Confirm reviewed sticker areas and cap links'),false);assert.throws(()=>api.materializeReview(old,v.props.rows,stableIds()),/review changed/);
  v.props.scope=scope;v.props.rows=targets();await v.settle();assert.equal(reads,1);assert.equal(input(v,'Scheduling row for label-main').value,'draft-main');assert.equal(input(v,'Confirm reviewed sticker areas and cap links').checked,false);assert.equal(v.latest.ready,false);assert.equal(v.latest.review,null);
+});
+
+test('abbreviated, different and blank printed project names remain metadata without a mismatch acknowledgement',()=>{
+ for(const printed of ['DEMO TWR','Another printed name','']){
+  const input=parsed([main('label-main','PANEL-A13',{project:printed})]),value=api.reviewDrafts(targets(),scope,input,assignments());
+  assert.equal(value.scopeMismatch,false);assert.equal(value.ready,true,messages(value));assert.deepEqual(value.warnings,[]);assert.equal(value.totalArea,1.237);assert.equal(value.entries.length,3);assert.equal(input.rows[0].project,printed);
+ }
+ const warning='Some end-plate text has no readable linked cap ID. Review caps manually.',value=api.reviewDrafts(targets(),scope,parsed([main('label-main','PANEL-A13',{project:'DT',warnings:[warning]})]),assignments());assert.equal(value.scopeMismatch,false);assert.deepEqual(value.warnings,[warning]);
+});
+test('only printed order discrepancies require acknowledgement when project text is ignored',()=>{
+ for(const order of ['OTHER BATCH','']){
+  const value=api.reviewDrafts(targets(),scope,parsed([main('label-main','PANEL-A13',{project:'DT',order})]),assignments());
+  assert.equal(value.scopeMismatch,true);assert.equal(value.warnings.length,1);assert.match(value.warnings[0],/labelled order .*Confirm its use for the selected order/);assert.doesNotMatch(value.warnings[0],/DT|project/);assert.equal(value.entries.length,3);
+ }
+});
+test('ignoring printed project names never admits another selected-project scope or its physical rows',()=>{
+ const rows=[draft('local','PANEL-A13'),draft('foreign','PANEL-A13','8',{jobReference:'Another project'})],input=parsed([main('label-main','PANEL-A13',{project:'Another project',caps:[]})]),value=api.reviewDrafts(rows,scope,input,{'label-main':'local'});
+ assert.deepEqual(value.targets.map(row=>row.targetKey),['local']);assert.equal(value.suggestions['label-main'],'local');assert.equal(value.scopeMismatch,false);assert.equal(value.entries[0].targetKey,'local');
+ const foreign=api.reviewDrafts(rows,scope,input,{'label-main':'foreign'});assert.equal(foreign.ready,false);assert.equal(foreign.entries.length,0);
+ const missingProject=api.reviewDrafts(rows,{...scope,project:''},input,{'label-main':'local'});assert.equal(missingProject.ready,false);assert.equal(missingProject.targets.length,0);assert.match(messages(missingProject),/Choose the target project/);
+});
+test('the real View accepts abbreviated printed projects without repeated warnings or an extra mismatch checkbox',async t=>{
+ let contexts=0;const labels=[main('label-main','PANEL-A13',{project:'DEMO TWR',caps:[]}),main('label-b','PANEL-B2',{page:2,project:'DT',caps:[]})],rows=[draft('draft-main','PANEL-A13'),draft('draft-b','PANEL-B2','2')],v=view(t,async()=>parsed(labels),{rows,loadContext:async()=>{contexts++;return {ok:true,areaGeneration:'current-generation-001',restoreEpoch:7};}});await v.settle();await upload(v);
+ assert.equal(input(v,'Scheduling row for label-main').value,'draft-main');assert.equal(input(v,'Scheduling row for label-b').value,'draft-b');assert.equal(v.draw().some(node=>node['aria-label']==='Confirm sticker order mismatch'||node['aria-label']==='Confirm sticker project and order mismatch'),false);assert.doesNotMatch(words(v.draw()),/Confirm its use for the selected|The printed order differs/);assert.match(words(v.draw()),/selected project is used/);assert.equal(input(v,'Confirm reviewed sticker areas and cap links').disabled,false);assert.equal(v.latest.ready,false);
+ await confirm(v);assert.equal(contexts,1);assert.equal(v.latest.ready,true);assert.equal(v.latest.review.areaGeneration,'current-generation-001');assert.equal(v.latest.review.restoreEpoch,7);assert.equal(v.latest.review.scopeConfirmed,true);assert.deepEqual(v.latest.review.scope,scope);assert.deepEqual(v.latest.review.labels.map(row=>row.project),['DEMO TWR','DT']);assert.deepEqual(v.latest.review.decisions,{'label-main':'draft-main','label-b':'draft-b'});
+});
+test('a real parser result with a blank printed project still matches and confirms in the selected project',async t=>{
+ const parser=require('../cnc-sticker-parser.js'),text='ORDER: '+scope.orderNumber+' PANEL ID: PANEL-A13 DATE: 01-01-26 m2: 1.237 Project Name: Measured by: Site CAD PANEL DRAWING PANEL-A13 EP-L END PLATE PANEL-A13 EP-R END PLATE',row=parser.parsePage(text,1);assert.equal(row.error,undefined);assert.equal(row.project,'');assert.equal(row.caps.length,2);assert.doesNotMatch(row.warnings.join(' '),/printed project/);
+ const v=view(t,async()=>parsed([row]));await v.settle();await upload(v);assert.equal(input(v,'Scheduling row for page-1-main').value,'draft-main');assert.equal(v.draw().some(node=>node['aria-label']==='Confirm sticker order mismatch'),false);assert.doesNotMatch(words(v.draw()),/printed project could not be read|Confirm its use for the selected|The printed order differs/);assert.equal(v.latest.ready,false);await confirm(v);assert.equal(v.latest.ready,true);assert.equal(v.latest.review.labels[0].project,'');assert.deepEqual(v.latest.review.scope,scope);assert.equal(v.latest.review.decisions['page-1-cap-L'],'draft-l');assert.equal(v.latest.review.decisions['page-1-cap-R'],'draft-r');
 });

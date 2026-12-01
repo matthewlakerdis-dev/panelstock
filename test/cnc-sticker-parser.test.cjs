@@ -52,9 +52,26 @@ test('suffix-only notes, machining cap routes and dimensions do not create cap r
   assert.equal(row.error,undefined);assert.deepEqual(row.caps,[]);assert.ok(row.warnings.some(value=>/Review caps manually/.test(value)));
 });
 
-test('missing cap labels or printed project require review while retaining a valid main area',()=>{
+test('missing cap labels require review while blank printed project metadata retains a valid main area',()=>{
   let row=parsePage(drawing({sides:[]}),1);assert.equal(row.error,undefined);assert.equal(row.caps.length,0);assert.ok(row.warnings.length);
-  row=parsePage(drawing({project:''}),1);assert.equal(row.error,undefined);assert.equal(row.project,'');assert.ok(row.warnings.some(value=>/printed project/.test(value)));
+  row=parsePage(drawing({project:''}),1);assert.equal(row.error,undefined);assert.equal(row.project,'');assert.equal(row.areaM2,.859);assert.equal(row.caps.length,2);assert.deepEqual(row.warnings,[]);
+  row=parsePage(drawing({project:'',sides:[]}),1);assert.equal(row.error,undefined);assert.equal(row.areaM2,.859);assert.ok(row.warnings.some(value=>/No linked end-plate/.test(value)));assert.ok(row.warnings.every(value=>!/project/i.test(value)));
+});
+
+test('abbreviated, different and absent printed project names are provenance without changing panel, area or caps',()=>{
+  const options={reference:'Z5F1-1',area:'1.261',order:'BATCH 4',date:'30-11-26'},baseline=parsePage(drawing({...options,project:'141 Queen Street Mall'}),4);
+  const withoutProject=({project,...value})=>value;
+  for(const project of ['141 QUEEN ST','A different printed project','']){
+    const row=parsePage(drawing({...options,project}),4);
+    assert.equal(row.project,project);assert.equal(row.error,undefined);assert.deepEqual(row.warnings,[]);
+    assert.deepEqual(withoutProject(row),withoutProject(baseline));
+  }
+  const noProjectHeader=parsePage(drawing({...options,project:''}).replace('Project\nName:\n\nMeasured\nby:','Measured\nby:'),4);
+  assert.equal(noProjectHeader.project,'');assert.deepEqual(withoutProject(noProjectHeader),withoutProject(baseline));
+});
+
+test('printed project metadata bounds remain enforced',()=>{
+  for(const project of ['a'.repeat(121),'Project\u0000Name'])assert.match(parsePage(drawing({project}),1).error,/Invalid printed project/);
 });
 
 test('multiple headers, unreadable pages and invalid printed areas are blocked',()=>{
