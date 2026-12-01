@@ -15,7 +15,7 @@
     });return {rows,source:{fileName:source.fileName,sha256:source.sha256.toLowerCase(),bytes:source.bytes}};
   }
   function draftSignature(rows,scope){
-    const fields=['targetKey','existingPanelId','jobReference','orderNumber','sheetNumber','panelNumber','stockItemType','stockItemId','stockSku','sheetWidth','sheetHeight','totalPanelArea','panelAreaScope','isRemake','isTemplate','remakeReason'];
+    const fields=['targetKey','existingPanelId','jobReference','orderNumber','sheetNumber','panelNumber','copyNumber','stockItemType','stockItemId','stockSku','sheetWidth','sheetHeight','totalPanelArea','panelAreaScope','isRemake','isTemplate','remakeReason'];
     return JSON.stringify({scope:{project:String(scope?.project??''),orderNumber:String(scope?.orderNumber??'')},rows:rows.map(row=>fields.map(field=>row[field]??null)).sort((a,b)=>String(a[0]).localeCompare(String(b[0])))});
   }
   function reviewDrafts(rows,scope,parsed,assignments={}){

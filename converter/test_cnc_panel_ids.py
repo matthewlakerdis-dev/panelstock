@@ -212,3 +212,30 @@ class CncPanelIdTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class PhysicalPanelCopiesTest(unittest.TestCase):
+    def test_rotated_separate_labels_become_physical_copies_without_renaming_ids(self):
+        for angle in (0, 90, -90, 180):
+            for rotation in (0, 90, 180, 270):
+                labels = [(130, 200, angle, 'BS-6'), (300, 200, angle, 'BS-6'),
+                          (470, 200, angle, 'BS-6'), (650, 300, angle, 'C3F-1')]
+                page = analyse_cnc_pdf(drawing(labels, rotation))['pages'][0]
+                copies = [row for row in page['panelInstances'] if row['panelNumber'] == 'BS-6']
+                self.assertEqual(copies, [{'panelNumber': 'BS-6', 'copyNumber': n} for n in (1, 2, 3)])
+                self.assertEqual(len(page['panelInstances']), 4)
+                self.assertEqual(page['panelIds'].count('BS-6'), 1)  # legacy clients remain compatible
+                self.assertEqual(page['quantity'], 1)
+
+    def test_overlaid_pdf_text_and_external_purchase_summary_do_not_add_pieces(self):
+        labels = [(130, 200, 0, 'BS-6'), (130, 200, 0, 'BS-6'),
+                  (300, 200, 0, 'BS-6'), (100, 50, 0, 'BS-6 x 2')]
+        page = analyse_cnc_pdf(drawing(labels))['pages'][0]
+        self.assertEqual(page['panelInstances'], [{'panelNumber': 'BS-6', 'copyNumber': 1}, {'panelNumber': 'BS-6', 'copyNumber': 2}])
+
+    def test_superscript_area_labels_keep_cnc_area_separate_from_copy_areas(self):
+        page = analyse_cnc_pdf(drawing([(100, 300, 0, 'BS-6'), (200, 300, 0, 'BS-6'),
+                                        (300, 300, 0, 'BS-6'),
+                                        (50, 460, 0, 'Sheet m² 3.60 Panel m² 1.92 Waste % 46.7')]))['pages'][0]
+        self.assertEqual(page['printedSheetArea'], 3.6)
+        self.assertEqual(page['panelArea'], 1.92)
+        self.assertEqual(len(page['panelInstances']), 3)

@@ -173,3 +173,13 @@ test('downloaded Daily skips zero dates while other report query ranges include 
     assert.ok(parts['xl/workbook.xml'].includes(`'${name}'!$A$2:$F$${reports[period].length+1}</definedName>`));
   }
 });
+
+test('repeated physical IDs remain separately counted in CNC exports without multiplying sheet area',()=>{
+ const base={jobReference:'Test',orderNumber:'46',sheetNumber:'1',status:'completed',stockItemId:'stock',sheetWidth:2400,sheetHeight:1200,totalPanelArea:1.92,panelAreaScope:'sheet',completedAt:'2026-11-25T00:00:00Z'};
+ const panels=['C3F-1','C3F-2','BS-6','BS-6','BS-6'].map((panelNumber,index)=>({...base,id:'physical-'+index,panelNumber,copyNumber:index<2?1:index-1}));
+ const exported=buildCncExcelRows(panels,()=>({date:'25/11/2026',time:'10:00'}));
+ assert.equal(exported.length,1);assert.equal(exported[0]['Panel area (m²)'],1.92);
+ assert.match(exported[0]['Panel IDs'],/BS-6 \(copy 3\)/);assert.equal(exported[0]['Panel IDs'].split(',').length,5);
+ const report=buildCncReportRows(exported,new Date('2026-11-25T12:00:00Z'));
+ assert.equal(report.daily[0].panels,5);assert.equal(report.daily[0].sheets,1);assert.equal(report.daily[0].area,1.92);
+});

@@ -156,3 +156,24 @@ test('one PDF batch can replace a pending panel and append a new panel without d
  assert.deepEqual(data.cncPanels.find(p=>p.id===sibling.id),sibling);
  assert.equal(data.cncPanels.find(p=>p.id===added.id).pdfRevision,1);
 });
+
+test('physical copies save atomically, preserve per-piece m² and sheet totals, and reimport without new IDs',async()=>{
+ const {panel,stock}=await seed(),reference=panel.panelNumber;
+ const added=[2,3].map(copyNumber=>({...panel,id:panel.id+'-copy-'+copyNumber,copyNumber,pdfPage:1,pdfRevision:1,panelAreaScope:'sheet',totalPanelArea:1.92,fabricationArea:{method:'manual',areaM2:.02}}));
+ const update=pdfChanges([panel],{copyNumber:1,panelAreaScope:'sheet',totalPanelArea:1.92,fabricationArea:{method:'manual',areaM2:.02}});
+ update.at(-1).after.panelRecordIds.push(...added.map(row=>row.id));
+ const body=packet([...update.slice(0,-1),...added.map(row=>change('cncPanels',null,row)),update.at(-1)]);
+ const saved=await request('/mutations',body);assert.equal(saved.status,200,JSON.stringify(saved.body));
+ assert.equal((await request('/mutations',body)).body.duplicate,true);
+ let data=(await request('/data')).body,copies=data.cncPanels.filter(row=>row.jobReference===panel.jobReference&&row.panelNumber===reference);
+ assert.equal(copies.length,3);assert.deepEqual(copies.map(row=>row.copyNumber).sort(),[1,2,3]);
+ assert.ok(copies.every(row=>row.fabricationArea.areaM2===.02&&row.totalPanelArea===1.92&&row.panelAreaScope==='sheet'));
+ assert.equal(data.variants.find(row=>row.id===stock.id).qty,stock.qty,'scheduling physical pieces never consumes extra sheets');
+ const ids=copies.map(row=>row.id).sort(),again=await request('/mutations',packet(pdfChanges(copies)));
+ assert.equal(again.status,200,JSON.stringify(again.body));data=(await request('/data')).body;
+ copies=data.cncPanels.filter(row=>ids.includes(row.id));assert.deepEqual(copies.map(row=>row.id).sort(),ids);assert.ok(copies.every(row=>row.pdfRevision===2));
+ assert.equal((await request('/mutations',packet([change('cncPanels',null,{...copies[1],id:'duplicate-physical-'+sequence,pdfRevision:undefined})]))).status,409);
+ const complete=await request('/mutations',packet([change('cncPanels',copies[0],{...copies[0],status:'completed'})]));assert.equal(complete.status,200,JSON.stringify(complete.body));
+ const extra={...copies[2],id:'extra-physical-'+sequence,copyNumber:4,pdfRevision:undefined};
+ assert.equal((await request('/mutations',packet([change('cncPanels',null,extra)]))).status,409,'a new copy cannot bypass completed-sheet protection');
+});

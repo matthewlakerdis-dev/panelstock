@@ -48,3 +48,11 @@ test('orders sort numerically descending, including prefixes and large identifie
  assert.deepEqual(['9007199254740992','9007199254740993'].sort(compareCncOrders),['9007199254740993','9007199254740992']);
  assert.deepEqual(['ABC','2','10'].sort(compareCncOrders),['10','2','ABC']);
 });
+
+test('physical copy identity preserves full labels and matches legacy records to copy one only',()=>{
+ const panel={jobReference:'Test',orderNumber:'46',sheetNumber:'1',panelNumber:'BS-6'};
+ assert.equal(cncDuplicateKey(panel),cncDuplicateKey({...panel,copyNumber:1}));
+ assert.notEqual(cncDuplicateKey({...panel,copyNumber:1}),cncDuplicateKey({...panel,copyNumber:2}));
+ assert.notEqual(cncDuplicateKey({...panel,copyNumber:2}),cncDuplicateKey({...panel,copyNumber:3}));
+ for(const copyNumber of [0,-1,1.5,501,'2'])assert.throws(()=>normalizeChanges([{field:'cncPanels',id:'copy',before:null,after:{...panel,id:'copy',status:'pending',copyNumber}}],{isAdmin:true,username:'admin'},'2026-12-01T00:00:00Z'),/copy number/);
+});

@@ -148,6 +148,7 @@ class MultipleOffcutTest(unittest.TestCase):
         page = page_with_rectangles([(1000, 500, 3000, 1500)])
         page.extract_text = lambda **_: "PANEL m2 2 SHEET m2 8 WASTE 75%"
         page.extract_words = lambda **_: []
+        page.dedupe_chars = lambda **_: page
         class Document:
             pages = [page]
             def __enter__(self): return self

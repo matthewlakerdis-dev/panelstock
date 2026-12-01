@@ -17,20 +17,27 @@
   function normalizeSource(result){
     const source=result?.source;
     check(object(source)&&text(source.fileName,200)&&/^[a-f0-9]{64}$/i.test(source.sha256)&&Number.isSafeInteger(source.bytes)&&source.bytes>0&&source.bytes<=MAX_BYTES,'The sticker PDF source could not be verified.');
-    check(Array.isArray(result.rows)&&result.rows.length>0&&result.rows.length<=300,'The sticker PDF has no readable main-panel m² labels or too many pages.');
-    const seen=new Set(),rows=result.rows.map(row=>{
+    check(Array.isArray(result.rows)&&result.rows.length>0&&result.rows.length<=500,'The sticker PDF has no readable main-panel m² labels or too many pages.');
+    const seen=new Set(),rows=result.rows.flatMap(row=>{
       check(object(row)&&!row.error&&Number.isSafeInteger(row.page)&&row.page>0&&row.page<=300&&text(row.labelId,120)&&!seen.has(row.labelId)&&text(row.reference,200)&&Number.isFinite(row.areaM2)&&row.areaM2>0&&row.areaM2<=99999,`Sticker page ${row?.page||'—'} needs review${row?.error?': '+row.error:'.'}`);
       check(partType(row.reference)==='main',`Sticker page ${row.page} does not contain one full main-panel ID.`);
       check(text(row.project??'',120,true)&&text(row.order,200,true)&&text(row.date??'',100,true),'The printed sticker header could not be verified.');
       seen.add(row.labelId);
       // Only the labelled main ID and its printed total are used. Annotation
       // metadata is deliberately absent from this area's review and payload.
-      return {page:row.page,labelId:row.labelId,reference:row.reference,areaM2:row.areaM2,project:row.project??'',order:row.order,date:row.date??''};
+      const base={page:row.page,labelId:row.labelId,reference:row.reference,areaM2:row.areaM2,project:row.project??'',order:row.order,date:row.date??''};
+      if(row.copyCount!==undefined||row.copyNumber!==undefined){
+        check(Number.isSafeInteger(row.copyCount)&&row.copyCount>1&&row.copyCount<=500&&Number.isSafeInteger(row.copyNumber)&&row.copyNumber>=1&&row.copyNumber<=row.copyCount,'Invalid sticker copy identity.');
+        return [{...base,copyNumber:row.copyNumber,copyCount:row.copyCount}];
+      }
+      const quantity=row.quantity??1;check(Number.isSafeInteger(quantity)&&quantity>=1&&quantity<=500,'Invalid sticker quantity.');
+      return quantity===1?[base]:Array.from({length:quantity},(_,index)=>({...base,labelId:base.labelId+'-copy-'+(index+1),copyNumber:index+1,copyCount:quantity}));
     });
+    check(rows.length<=500&&new Set(rows.map(row=>row.labelId)).size===rows.length,'Review no more than 500 physical panels per sticker import.');
     return {rows,source:{fileName:source.fileName,sha256:source.sha256.toLowerCase(),bytes:source.bytes}};
   }
   function draftSignature(rows,scope){
-    const fields=['targetKey','existingPanelId','jobReference','orderNumber','sheetNumber','panelNumber','stockItemType','stockItemId','stockSku','sheetWidth','sheetHeight','totalPanelArea','panelAreaScope','pdfPage','pdfRevision','status','isRemake','isTemplate','remakeReason'];
+    const fields=['targetKey','existingPanelId','jobReference','orderNumber','sheetNumber','panelNumber','copyNumber','stockItemType','stockItemId','stockSku','sheetWidth','sheetHeight','totalPanelArea','panelAreaScope','pdfPage','pdfRevision','status','isRemake','isTemplate','remakeReason'];
     return JSON.stringify({scope:{project:String(scope?.project??''),orderNumber:String(scope?.orderNumber??'')},rows:rows.map(row=>fields.map(field=>row[field]??null)).sort((a,b)=>String(a[0]).localeCompare(String(b[0])))});
   }
   function reviewDrafts(rows,scope,parsed,decisions={}){
@@ -52,6 +59,12 @@
     for(const label of labels){
       const matches=targets.filter(target=>normal(target.panelNumber)===normal(label.reference)),copies=labels.filter(other=>normal(other.reference)===normal(label.reference));
       if(matches.length===1&&copies.length===1)suggested.set(label.labelId,matches[0].targetKey);
+      else if(label.copyCount===copies.length&&matches.length===copies.length&&copies.every(other=>other.page===label.page&&other.areaM2===label.areaM2&&other.copyCount===label.copyCount)&&new Set(copies.map(other=>other.copyNumber)).size===copies.length){
+        // A single explicit QTY label supplies one identical per-piece area for
+        // each physical target. Partial/mismatched quantities remain manual.
+        const ordered=[...matches].sort((a,b)=>String(a.sheetNumber).localeCompare(String(b.sheetNumber),'en',{numeric:true})||(a.copyNumber||1)-(b.copyNumber||1)||a.targetKey.localeCompare(b.targetKey));
+        suggested.set(label.labelId,ordered[label.copyNumber-1].targetKey);
+      }
     }
     for(const id of Object.keys(decisions))if(!byLabel.has(id))issues.push('A sticker assignment no longer exists in this PDF. Review the file again.');
     const used=new Set();
@@ -109,12 +122,12 @@
     function remove(){if(session.current.busy)return;++session.current.version;setParsed(null);setDecisions({});setFileName('');setError('');setMessage('');setApproval(null);setOrderConfirmed(false);setDetailsOpen(false);onChange({attached:false,ready:true,review:null,areaSuggestions:null});}
     function choose(id,value){if(session.current.busy)return;setDecisions(previous=>({...previous,[id]:value}));setApproval(null);}
     function confirm(event){if(!event.target.checked){setApproval(null);return;}if(session.current.busy||waiting||!draft?.ready||draft.orderMismatch&&!orderConfirmed)return;setApproval({signature,owner:identity});}
-    const button='rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700',targetName=target=>`Sheet ${target.sheetNumber} · ${target.panelNumber}`;
+    const button='rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700',targetName=target=>`Sheet ${target.sheetNumber} · ${target.panelNumber}${target.copyNumber?' · Copy '+target.copyNumber:''}`;
     const ignored=draft?draft.labels.filter(label=>decisions[label.labelId]===OMIT).length:0,matched=draft?.entries.length||0,areasMatched=!!draft?.ready&&!waiting&&(!draft.orderMismatch||orderConfirmed);
-    const importSummary=draft?`${draft.labels.length} sticker${draft.labels.length===1?'':'s'} read · ${matched} panel${matched===1?'':'s'} matched${ignored?` · ${ignored} ignored`:''}${areasMatched?` · ${draft.totalArea.toFixed(3)} m² matched`:''}`:'';
+    const importSummary=draft?`${draft.labels.some(label=>label.copyCount>1)?new Set(draft.labels.map(label=>label.page)).size+' sticker pages':draft.labels.length+' sticker'+(draft.labels.length===1?'':'s')+' read'} · ${matched} panel${matched===1?'':'s'} matched${ignored?` · ${ignored} ignored`:''}${areasMatched?` · ${draft.totalArea.toFixed(3)} m² matched`:''}`:'';
     return h('section',{'aria-label':'Optional sticker m² import',className:'mt-4 rounded-xl border border-slate-300 bg-white p-4'},
       h('h3',{className:'text-base font-semibold text-slate-900'},'Panel m² from stickers (optional)'),
-      h('p',{className:'mt-2 text-sm text-slate-600'},'Match the printed panel ID and m² to the main panel. Each printed total is recorded once, including any end plates. The project selected above is used.'),
+      h('p',{className:'mt-2 text-sm text-slate-600'},'Match the printed panel ID and m² to the main panel. Each physical copy gets its printed m², including its end plates. Explicit panel quantities are expanded into separate copies. The project selected above is used.'),
       h('label',{className:'mt-3 block text-sm font-semibold text-slate-700'},'Panel stickers PDF',h('input',{type:'file',accept:'.pdf,application/pdf','aria-label':'Panel stickers PDF',disabled:busy,onChange:chooseFile,className:'mt-2 block w-full text-sm'})),
       fileName&&h('div',{className:'mt-2 flex flex-wrap items-center gap-3'},h('span',{className:'break-words text-sm text-slate-600'},fileName),h('button',{type:'button',disabled:busy,onClick:remove,className:button},'Remove sticker PDF')),
       message&&!parsed&&h('p',{role:'status',className:'mt-2 text-sm text-slate-700'},message),error&&h('p',{role:'alert',className:'mt-2 text-sm text-red-700'},error),
@@ -127,7 +140,7 @@
             h('p',{className:'mt-3 text-sm font-semibold text-slate-800'},`Target: ${scope.project||'Choose project'} · Order ${scope.orderNumber||'—'}`),
             draft.labels.map(label=>{const matches=draft.targets.filter(target=>normal(target.panelNumber)===normal(label.reference)),hint=!matches.length?'No row has this full main-panel ID. Correct the ID in the schedule, or leave this label out.':matches.length>1?'This ID occurs on more than one scheduling row. Choose the exact sheet and physical panel.':'';
               return h('article',{key:label.labelId,className:'mt-3 rounded-lg border border-slate-200 p-3'},
-                h('p',{className:'text-sm font-semibold text-slate-900'},`${label.reference} · ${label.areaM2.toFixed(3)} m²`),
+                h('p',{className:'text-sm font-semibold text-slate-900'},`${label.reference}${label.copyCount?' · Copy '+label.copyNumber+' of '+label.copyCount:''} · ${label.areaM2.toFixed(3)} m²`),
                 h('p',{className:'mt-1 text-xs text-slate-500'},`Sticker page ${label.page}`),
                 h('label',{className:'mt-2 block text-sm text-slate-700'},'Matching panel',h('select',{'aria-label':'Matching panel for '+label.labelId,value:decisions[label.labelId]||'',disabled:busy,onChange:event=>choose(label.labelId,event.target.value),className:'mt-1 h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 text-sm'},h('option',{value:''},'Choose a panel'),h('option',{value:OMIT},'Not in this schedule — leave unchanged'),matches.map(target=>h('option',{key:target.targetKey,value:target.targetKey},targetName(target))))),
                 hint&&h('p',{className:'mt-2 text-xs text-amber-900'},hint));}),

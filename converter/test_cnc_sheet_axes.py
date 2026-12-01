@@ -44,6 +44,7 @@ class SheetAxesTest(unittest.TestCase):
         page = page_with_rectangles([(0, 0, 2000, 1200)], 2500, 1200)
         page.extract_text = lambda **_: "PANEL m2 3 SHEET m2 3.6 WASTE 16.67%"
         page.extract_words = lambda **_: []
+        page.dedupe_chars = lambda **_: page
 
         class Document:
             pages = [page]

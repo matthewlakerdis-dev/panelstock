@@ -68,7 +68,7 @@ function render(){
    section.append(heading);
    for(const panel of sheetPanels){
     const card=el('article','panel'), head=el('div','panel-head'), done=panel.status==='completed';
-    head.append(el('span','label','Panel '+normalizeCncInput(panel).panelNumber),el('span','badge'+(done?' done':''),done?'Completed':'Pending'));card.append(head);
+    head.append(el('span','label','Panel '+normalizeCncInput(panel).panelNumber+(panel.copyNumber?' · Copy '+panel.copyNumber:'')),el('span','badge'+(done?' done':''),done?'Completed':'Pending'));card.append(head);
     if(done)card.append(el('div','meta','Completed '+date(panel.completedAt)+(panel.completedBy?' by '+panel.completedBy:'')));
     grid.append(card);
    }

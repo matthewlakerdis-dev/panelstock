@@ -33,6 +33,16 @@
     });
   }
   function partRows(value,rowKeys=[],createKey=nextKey){return reconcile([],value,rowKeys,createKey);}
+  function detectInstances(page){
+    if(page.panelInstances===undefined)return split((page.panelIds||[]).join(', ')).map(panelNumber=>({panelNumber}));
+    if(!Array.isArray(page.panelInstances)||page.panelInstances.length>500)throw Error('Review the detected physical panel count (up to 500 per sheet).');
+    const seen=new Set();
+    return page.panelInstances.map(row=>{
+      if(!row||typeof row.panelNumber!=='string'||split(row.panelNumber).length!==1||row.panelNumber!==row.panelNumber.trim()||controls.test(row.panelNumber)||row.panelNumber.length>200||!Number.isSafeInteger(row.copyNumber)||row.copyNumber<1||row.copyNumber>500)throw Error('The detected panel copies need review.');
+      const key=JSON.stringify([normal(row.panelNumber),row.copyNumber]);if(seen.has(key))throw Error('The same physical panel was detected twice.');seen.add(key);
+      return {panelNumber:row.panelNumber,copyNumber:row.copyNumber};
+    });
+  }
   function completeScope(scope){
     return !!scope&&[scope.project??scope.jobReference,scope.orderNumber].every(value=>typeof value==='string'&&!!value.trim()&&!controls.test(value));
   }
@@ -53,7 +63,7 @@
   function importParentContext(contextPanels,pages,{project='',replacePendingIds=[]}={}){
     const saved=Array.isArray(contextPanels)?contextPanels:[],drafts=[];
     const validScope=value=>typeof value==='string'&&!!value.trim()&&!controls.test(value);
-    const identity=panel=>JSON.stringify([panel.jobReference??panel.project,panel.orderNumber,panel.sheetNumber,panel.panelNumber??panel.reference].map(normal));
+    const identity=panel=>JSON.stringify([panel.jobReference??panel.project,panel.orderNumber,panel.sheetNumber,panel.panelNumber??panel.reference,Number(panel.copyNumber)||1].map(normal));
     if(validScope(project))for(const [pageIndex,page] of (Array.isArray(pages)?pages:[]).entries()){
       if(!page||!validScope(page.orderNumber)||!validScope(text(page.sheetNumber)))continue;
       const quantity=Number(page.quantity??1);
@@ -65,7 +75,7 @@
         const raw=text(part.value),reference=raw.trim();
         if(!reference||reference.length>200||controls.test(raw)||/[,\r\n]/.test(raw)||classify(reference).kind!=='main'||part.expectedCap===true)continue;
         const sheetNumber=text(page.sheetNumber).trim(),key=part.key??page.draftKeys?.[partIndex]??partIndex;
-        drafts.push({id:'draft:parent:'+JSON.stringify([page.reviewKey??page.page??pageIndex,key,copy]),jobReference:project,orderNumber:page.orderNumber,sheetNumber:copy?sheetNumber+'.'+(copy+1):sheetNumber,panelNumber:reference,status:'pending'});
+        drafts.push({id:'draft:parent:'+JSON.stringify([page.reviewKey??page.page??pageIndex,key,copy]),jobReference:project,orderNumber:page.orderNumber,sheetNumber:copy?sheetNumber+'.'+(copy+1):sheetNumber,panelNumber:reference,...(page.partCopies?.[key]!==undefined?{copyNumber:page.partCopies[key]}:{}),status:'pending'});
       }
     }
     const countBy=(rows,key)=>{const counts=new Map();for(const row of rows){const value=key(row);counts.set(value,(counts.get(value)||0)+1);}return counts;};
@@ -81,14 +91,14 @@
         const key=page.draftKeys?.[index];if(typeof key!=='string'||!key)continue;
         const edited=Array.isArray(page.partRows)?page.partRows.find(part=>part?.key===key):null;
         if(edited&&(text(edited.value).trim()!==panelNumber||controls.test(text(edited.value))||edited.expectedCap===true&&classify(panelNumber).kind!=='cap'))continue;
-        rows.push({...normalizeInput({targetKey:key+':'+copy,jobReference:project,orderNumber:page.orderNumber,sheetNumber:copy?text(page.sheetNumber)+'.'+(copy+1):page.sheetNumber,panelNumber,stockItemType:page.stockItemType,stockItemId:page.stockItemId,stockSku:page.stockSku,sheetWidth:Number(page.sheetWidth),sheetHeight:Number(page.sheetHeight),totalPanelArea:Number(page.panelArea),panelAreaScope:'sheet',pdfPage:page.page,isRemake:page.isRemake===true,isTemplate:page.isTemplate===true,remakeReason:page.remakeReason||''}),partRowKey:key});
+        rows.push({...normalizeInput({targetKey:key+':'+copy,jobReference:project,orderNumber:page.orderNumber,sheetNumber:copy?text(page.sheetNumber)+'.'+(copy+1):page.sheetNumber,panelNumber,...(page.partCopies?.[key]!==undefined?{copyNumber:page.partCopies[key]}:{}),stockItemType:page.stockItemType,stockItemId:page.stockItemId,stockSku:page.stockSku,sheetWidth:Number(page.sheetWidth),sheetHeight:Number(page.sheetHeight),totalPanelArea:Number(page.panelArea),panelAreaScope:'sheet',pdfPage:page.page,isRemake:page.isRemake===true,isTemplate:page.isTemplate===true,remakeReason:page.remakeReason||''}),partRowKey:key});
       }
     }
     return rows;
   }
   function importAreas(rows,manualValues={},areaSuggestions=null,contextPanels=[]){
     const values={},errors=[],valid=value=>typeof value==='number'&&Number.isFinite(value)&&value>0&&value<=99999;
-    const identity=panel=>JSON.stringify([panel.jobReference??panel.project,panel.orderNumber,panel.sheetNumber,panel.panelNumber??panel.reference].map(normal));
+    const identity=panel=>JSON.stringify([panel.jobReference??panel.project,panel.orderNumber,panel.sheetNumber,panel.panelNumber??panel.reference,Number(panel.copyNumber)||1].map(normal));
     const saved=Array.isArray(contextPanels)?contextPanels:[],ids=new Map(),suggestions=new Map(),labelCounts=new Map(),targetCounts=new Map();
     for(const panel of saved)ids.set(panel.id,(ids.get(panel.id)||0)+1);
     const preview=areaSuggestions;
@@ -127,8 +137,11 @@
       if(/[,\r\n]/.test(text(row.value)))rowIssues.push({code:'separator',severity:'error',message:'Use one full ID per row. Paste a list to add several rows.'});
       if(reference.length>maxLength||controls.test(text(row.value)))rowIssues.push({code:'invalid',severity:'error',message:'Enter an ID of 1 to '+maxLength+' characters without control characters.'});
       if(reference){
+        const copy=options.copyNumbers?.[row.key],validCopy=Number.isSafeInteger(copy)&&copy>=1&&copy<=500;
+        const previous=seen.get(normal(reference))||[];
         const key=normal(reference);
-        if(seen.has(key))rowIssues.push({code:'duplicate',severity:'error',message:'This full ID is repeated in the list. Review both entries.'});else seen.set(key,index);
+        if(previous.some(other=>!validCopy||!other.validCopy||other.copy===copy))rowIssues.push({code:'duplicate',severity:'error',message:'This full ID is repeated in the list. Review both entries.'});
+        seen.set(key,[...previous,{copy,validCopy}]);
         if(part.kind==='invalid-cap'||row.expectedCap===true&&part.kind!=='cap')rowIssues.push({code:'cap-suffix',severity:'error',message:'Keep the full cap ID, including EP-L, EP-R, EP-T or EP-B.'});
       }
       const parent=part.kind==='cap'?parentMatches(part.parentReference,{...options,recordId:options.recordId??row.key}):null;
@@ -140,8 +153,8 @@
     if(Number.isSafeInteger(options.maxCombinedLength)&&serialize(rows).length>options.maxCombinedLength)issues.push({code:'combined-length',severity:'error',message:'These IDs exceed the saved record limit of '+options.maxCombinedLength+' characters. Review the existing record without splitting its history.'});
     return {items,issues,errors:issues.filter(issue=>issue.severity==='error'),warnings:issues.filter(issue=>issue.severity==='warning'),valid:issues.every(issue=>issue.severity!=='error')};
   }
-  function Editor({React,value='',onChange,rowKeys=[],disabled=false,label='Parts',multiple=true,maxParts=500,maxLength=200,maxCombinedLength,contextPanels,scope,recordId,resetKey,onIssuesChange,inputClassName,areaValues,onAreaChange,onAreaReset}){
-    const h=React.createElement,identity=text(resetKey??recordId),options={multiple,maxParts,maxLength,maxCombinedLength,contextPanels,scope,recordId};
+  function Editor({React,value='',onChange,rowKeys=[],copyNumbers={},disabled=false,label='Parts',multiple=true,maxParts=500,maxLength=200,maxCombinedLength,contextPanels,scope,recordId,resetKey,onIssuesChange,inputClassName,areaValues,onAreaChange,onAreaReset}){
+    const h=React.createElement,identity=text(resetKey??recordId),options={multiple,maxParts,maxLength,maxCombinedLength,contextPanels,scope,recordId,copyNumbers};
     function removeIcon(){return h('svg',{width:18,height:18,viewBox:'0 0 24 24',fill:'none',stroke:'#dc2626',strokeWidth:2,strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true,focusable:false},h('path',{d:'M3 6h18'}),h('path',{d:'M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6'}),h('path',{d:'M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2'}),h('path',{d:'M10 11v6'}),h('path',{d:'M14 11v6'}));}
     const [rows,setRows]=React.useState(()=>partRows(value,rowKeys)),[bulk,setBulk]=React.useState(''),[entryError,setEntryError]=React.useState('');
     const rowsRef=React.useRef(rows),identityRef=React.useRef(identity),emitted=React.useRef(null),issuesCallback=React.useRef(onIssuesChange);
@@ -183,7 +196,7 @@
       recordId&&staged.length>1&&h('p',{className:'text-xs text-slate-500'},'These IDs share the same cutting and QA history.'),
       rows.map((row,index)=>{const item=analysis.items[index];return h('div',{key:row.key,className:'rounded-lg border border-slate-200 bg-white p-3'},
         h('div',{className:'flex flex-wrap items-center justify-between gap-2'},h('label',{className:'min-w-0 flex-1 text-xs font-semibold text-slate-600'},'Part ID '+(index+1),h('input',{type:'text',value:row.value,disabled,autoComplete:'off',className:inputClass+' mt-1','aria-label':label+' ID '+(index+1),'aria-invalid':item.issues.some(issue=>issue.severity==='error')?'true':'false',placeholder:'Full panel ID',onChange:event=>edit(row.key,event.target.value),onPaste:event=>pasted(event,row.key)})),(multiple||rows.length>1)&&h('button',{type:'button',disabled,onClick:()=>remove(row.key),'aria-label':'Remove '+label+' ID '+(index+1),title:'Remove '+label+' ID '+(index+1),style:{display:'inline-flex',alignItems:'center',justifyContent:'center',minWidth:44,minHeight:44},className:'rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-600 disabled:opacity-50'},removeIcon())),
-        h('div',{className:'mt-2 flex flex-wrap items-center gap-2'},h('span',{className:'rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700'},item.label),item.kind==='cap'&&h('span',{className:'text-xs text-slate-500'},'Main ID: '+item.parentReference),item.parent?.state==='unique'&&h('span',{className:'text-xs text-slate-500'},'1 matching main panel')),
+        h('div',{className:'mt-2 flex flex-wrap items-center gap-2'},h('span',{className:'rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700'},item.label),copyNumbers[row.key]&&h('span',{className:'text-xs text-slate-500'},'Copy '+copyNumbers[row.key]),item.kind==='cap'&&h('span',{className:'text-xs text-slate-500'},'Main ID: '+item.parentReference),item.parent?.state==='unique'&&h('span',{className:'text-xs text-slate-500'},'1 matching main panel')),
         typeof onAreaChange==='function'&&item.kind==='main'&&row.expectedCap!==true&&!item.issues.some(issue=>issue.severity==='error')&&h('div',{className:'mt-3'},h('label',{className:'block text-xs font-semibold text-slate-600'},'Panel m²',h('input',{type:'number',min:0.00000001,max:99999,step:'any',inputMode:'decimal',value:areaValues?.[row.key]?.raw??'',disabled,'aria-label':label+' panel m² '+item.reference,'aria-invalid':areaValues?.[row.key]?.error?'true':'false',placeholder:'Enter m² or attach stickers',className:inputClass+' mt-1',onChange:event=>{if(!disabled)onAreaChange(row.key,event.target.value);}})),h('p',{className:'mt-1 text-xs text-slate-500'},'Include this panel’s caps, if any.'),areaValues?.[row.key]?.stickerM2!=null&&h('div',{className:'mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500'},h('span',null,'Sticker: '+areaValues[row.key].stickerM2+' m²'),typeof onAreaReset==='function'&&Number(areaValues[row.key].raw)!==areaValues[row.key].stickerM2&&h('button',{type:'button',disabled,className:'font-semibold text-cyan-800',onClick:()=>{if(!disabled)onAreaReset(row.key);}},'Use sticker m²')),areaValues?.[row.key]?.error&&h('p',{role:'alert',className:'mt-1 text-xs text-red-700'},areaValues[row.key].error)),
         typeof onAreaChange==='function'&&item.kind==='cap'&&h('p',{className:'mt-2 text-xs text-slate-600'},'Area included with '+item.parentReference+'; no separate cap m².'),
         item.kind==='cap'&&item.parent?.state==='unverified'&&scope&&!completeScope(scope)&&h('p',{className:'mt-1 text-xs text-slate-500'},'Select a project and order to check the main-panel link.'),
@@ -195,6 +208,6 @@
       analysis.issues.filter(issue=>issue.index===undefined).map((issue,index)=>h('p',{key:issue.code+':'+index,role:'alert',className:'text-sm text-red-700'},issue.message))
     );
   }
-  const api={split,serialize,classify,reconcile,partRows,parentMatches,importParentContext,importAreaRows,importAreas,inspect,Editor};
+  const api={detectInstances,split,serialize,classify,reconcile,partRows,parentMatches,importParentContext,importAreaRows,importAreas,inspect,Editor};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.PanelStockCncPartRows=api;
 })(typeof window==='object'?window:globalThis);
