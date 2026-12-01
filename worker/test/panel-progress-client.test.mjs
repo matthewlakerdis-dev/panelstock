@@ -23,3 +23,7 @@ test('five-second reads pause for hidden pages, open editors and active search f
 test('an earlier slow refresh cannot replace newer panel progress',async()=>{
  const replies=[];const f=fixture(()=>new Promise(resolve=>replies.push(resolve)));const pending=f.handlers.click({target:{closest:selector=>selector==='[data-action]'?{dataset:{action:'refresh'}}:null}});replies[1](response());await pending;assert.equal(f.nodes.mode.textContent,'0 projects · 0 orders · 0 panels');replies[0](Response.json({orders:[{id:'stale',project:'Private stale project',pieces:[],drawn:false,scheduled:false}],canManage:false}));await settle();assert.equal(f.nodes.mode.textContent,'0 projects · 0 orders · 0 panels');assert.doesNotMatch(f.nodes.content.innerHTML,/Private stale/);f.app.destroy();
 });
+
+test('slow initial reads and background reads cannot overlap or starve live updates',async()=>{
+ const replies=[];const f=fixture(()=>new Promise(resolve=>replies.push(resolve)));assert.equal(f.calls(),1);f.tick();f.tick();assert.equal(f.calls(),1);replies.shift()(response());await settle();f.tick();assert.equal(f.calls(),2);f.tick();f.tick();assert.equal(f.calls(),2);replies.shift()(response());await settle();f.tick();assert.equal(f.calls(),3);replies.shift()(response());await settle();f.app.destroy();
+});
