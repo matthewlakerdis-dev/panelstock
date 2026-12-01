@@ -18,7 +18,6 @@
     const project=clean(text.match(/\bProject\s*Name\s*:\s*([^]*?)\s*Measured\s*by\s*:/i)?.[1]||'');
     if(project.length>120||/[\u0000-\u001f\u007f]/.test(project))return blocked('Invalid printed project — review this page manually.');
     Object.assign(result,{reference,areaM2,project,order,date});
-    if(!project)result.warnings.push('The printed project could not be read. Choose and confirm the target project.');
     // A repeated ID in a drawing is not another physical panel. Only the one
     // labelled header above supplies this row's combined fabrication area.
     // Cap names are suggestions with explicit END PLATE evidence, never a QA
