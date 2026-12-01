@@ -180,3 +180,38 @@ test('cap-parent evidence and bounded warning metadata fail closed before a back
  const invalid=[main('a','A',{caps:[cap('b','B EP-L','L','A')]}),main('a','A',{caps:[cap('b','A EP-L','L','OTHER')]}),main('a','A',{caps:[cap('b','A EP-L','L','A'),cap('c','A EP-L','L','A')]}),main('x'.repeat(121),'A',{caps:[]}),main('a','A',{warnings:Array.from({length:31},()=> 'warning'),caps:[]}),main('a','A',{warnings:['x'.repeat(1001)],caps:[]})];
  for(const row of invalid)assert.throws(()=>parsed([row]));
 });
+
+test('stickers uploaded before project choice stay attached and match automatically after explicit project selection',async t=>{
+ let reads=0;const rows=targets().map(row=>({...row,jobReference:''})),v=view(t,async()=>{reads++;return parsed();},{scope:{project:'',orderNumber:scope.orderNumber},rows});await v.settle();await upload(v);
+ const waiting=words(v.draw());assert.match(waiting,/Choose a project above/);assert.match(waiting,/PDF labels read: 1 main panel · 2 cap labels/);assert.ok(waiting.includes(file.name));assert.doesNotMatch(waiting,/Choose a scheduling row or explicitly omit|printed project\/order differs|Confirm its use/);
+ assert.equal(v.draw().some(node=>node.type==='select'),false);assert.equal(v.draw().some(node=>node['aria-label']==='Confirm reviewed sticker areas and cap links'),false);assert.equal(v.latest.attached,true);assert.equal(v.latest.ready,false);assert.equal(v.latest.review,null);assert.equal(v.latest.areaSuggestions,null);assert.equal(v.props.scope.project,'');
+ v.props.scope=scope;v.props.rows=targets();await v.settle();assert.equal(reads,1);assert.equal(input(v,'Scheduling row for label-main').value,'draft-main');assert.equal(input(v,'Scheduling row for label-l').value,'draft-l');assert.equal(v.latest.ready,false);assert.equal(v.latest.review,null);assert.equal(v.latest.areaSuggestions.entries[0].areaM2,1.237);
+ await confirm(v);assert.equal(v.latest.ready,true);assert.deepEqual(v.latest.review.scope,scope);
+});
+test('a missing order shows one retained-file prerequisite instead of empty assignment choices',async t=>{
+ let reads=0;const v=view(t,async()=>{reads++;return parsed();},{scope:{project:scope.project,orderNumber:''},rows:targets().map(row=>({...row,orderNumber:''}))});await v.settle();await upload(v);
+ assert.match(words(v.draw()),/Enter the order number on the scheduling sheets/);assert.ok(words(v.draw()).includes(file.name));assert.equal(v.draw().filter(node=>node['aria-label']==='Sticker matching guidance').length,1);assert.equal(v.draw().some(node=>node.type==='select'),false);assert.equal(v.latest.attached,true);assert.equal(v.latest.ready,false);assert.equal(v.latest.areaSuggestions,null);
+ v.props.scope=scope;v.props.rows=targets();await v.settle();assert.equal(reads,1);assert.equal(input(v,'Scheduling row for label-main').value,'draft-main');assert.equal(v.latest.ready,false);
+});
+test('sticker matching waits for usable drawing rows and does not require stock selection',async t=>{
+ let reads=0;const v=view(t,async()=>{reads++;return parsed();},{rows:[]});await v.settle();await upload(v);
+ assert.match(words(v.draw()),/Add or review the project, order, sheet and full panel IDs/);assert.match(words(v.draw()),/PDF labels read: 1 main panel · 2 cap labels/);assert.equal(v.draw().some(node=>node.type==='select'),false);assert.equal(v.latest.ready,false);assert.equal(v.latest.review,null);
+ v.props.rows=targets().map(row=>({...row,sheetNumber:''}));await v.settle();assert.equal(v.draw().some(node=>node.type==='select'),false);
+ const rows=targets().map(row=>({...row,stockItemId:'',stockItemType:'',stockSku:'',totalPanelArea:0})),before=JSON.stringify(rows);v.props.rows=rows;await v.settle();
+ assert.equal(reads,1);assert.equal(input(v,'Scheduling row for label-main').value,'draft-main');assert.equal(input(v,'Scheduling row for label-r').value,'draft-r');assert.equal(v.latest.ready,false);assert.equal(v.latest.review,null);assert.equal(JSON.stringify(rows),before);assert.equal(v.latest.areaSuggestions.entries.length,1);
+});
+test('duplicate physical panel IDs keep manual row selection and explain why no row was guessed',async t=>{
+ const rows=[draft('first','PANEL-A13','1'),draft('second','PANEL-A13','8')],v=view(t,async()=>parsed([main('label-main','PANEL-A13',{caps:[]})]),{rows});await v.settle();await upload(v);
+ assert.equal(input(v,'Scheduling row for label-main').value,'');assert.match(words(v.draw()),/more than one scheduling row/);assert.equal(input(v,'Confirm reviewed sticker areas and cap links').disabled,true);assert.equal(v.latest.ready,false);assert.equal(v.latest.review,null);
+ await change(v,'Scheduling row for label-main','second');assert.equal(v.latest.ready,false);await confirm(v);assert.equal(v.latest.ready,true);assert.equal(v.latest.review.decisions['label-main'],'second');assert.equal(v.latest.review.signature,api.draftSignature(rows,scope));
+});
+test('an unmatched sticker explains the full-ID mismatch once usable scheduling rows exist',async t=>{
+ const v=view(t,async()=>parsed([main('label-main','PANEL-A13',{caps:[]})]),{rows:[draft('different','PANEL-A13a')]});await v.settle();await upload(v);
+ assert.equal(input(v,'Scheduling row for label-main').value,'');assert.match(words(v.draw()),/No scheduling row has this full panel ID/);assert.equal(v.draw().some(node=>node['aria-label']==='Sticker matching guidance'),false);assert.equal(v.latest.ready,false);assert.equal(v.latest.review,null);
+ const options=v.draw().filter(node=>node.type==='option').map(node=>node.value);assert.ok(options.includes('different'));assert.ok(options.includes('__omit__'));assert.equal(v.props.rows[0].panelNumber,'PANEL-A13a');
+});
+test('losing the selected project invalidates an approved review and retaining the PDF never restores its old approval',async t=>{
+ let reads=0;const v=view(t,async()=>{reads++;return parsed();});await v.settle();await upload(v);await confirm(v);assert.equal(v.latest.ready,true);const old=v.latest.review;
+ v.props.scope={project:'',orderNumber:scope.orderNumber};v.props.rows=targets().map(row=>({...row,jobReference:''}));await v.settle();assert.equal(v.latest.attached,true);assert.equal(v.latest.ready,false);assert.equal(v.latest.review,null);assert.equal(v.latest.areaSuggestions,null);assert.equal(v.draw().some(node=>node['aria-label']==='Confirm reviewed sticker areas and cap links'),false);assert.throws(()=>api.materializeReview(old,v.props.rows,stableIds()),/review changed/);
+ v.props.scope=scope;v.props.rows=targets();await v.settle();assert.equal(reads,1);assert.equal(input(v,'Scheduling row for label-main').value,'draft-main');assert.equal(input(v,'Confirm reviewed sticker areas and cap links').checked,false);assert.equal(v.latest.ready,false);assert.equal(v.latest.review,null);
+});
