@@ -37,7 +37,7 @@ jobs:
           python -m pip install shapely==2.1.2
           python -m unittest discover -s converter -p 'test_cnc_*.py'
           python -m py_compile converter/cnc_pdf.py
-          node --test test/cnc-multiple-offcuts.test.cjs test/cnc-whole-offcuts.test.cjs test/cnc-offcut-axis-order.test.cjs test/cnc-offcut-quantity.test.cjs
+          node --test test/cnc-multiple-offcuts.test.cjs test/cnc-whole-offcuts.test.cjs test/cnc-offcut-axis-order.test.cjs test/cnc-offcut-quantity.test.cjs test/cnc-written-offcuts.test.cjs
 
       - name: Verify repeated panel and sticker area imports
         working-directory: .

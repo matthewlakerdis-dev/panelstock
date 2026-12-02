@@ -16105,12 +16105,13 @@ function compareCncOrders(a, b) {
     const stockChoiceSignature=JSON.stringify(choices.map(item=>[item.itemType,item.id,item.sku,stockNormal(item.material),stockNormal(item.color||item.colour||item.finish),Number(item.thickness),Number(item.width),Number(item.height),Number(item.qty)]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))));
     useEffect(()=>{const latest=stockSession.current;setPages(current=>current.map(page=>applyDefaultStock(page,latest.profile,latest.choices)));setRemoved(current=>current.map(item=>({...item,page:applyDefaultStock(item.page,latest.profile,latest.choices)})));},[stockChoiceSignature]);
     const proposals=page=>Array.isArray(page.proposedOffcuts)?page.proposedOffcuts:page.proposedOffcut?[page.proposedOffcut]:[];
-    const reviewOffcuts=items=>{const whole=items.map(cncWholeOffcutProposal).filter(Boolean);return (whole.length?whole:[{}]).slice(0,20).map(item=>({...item,length:item.length||"",width:item.width||"",keep:false}));};
+    // Complete OFFCUT notes are explicit instructions; estimates still need opt-in.
+    const reviewOffcuts=(items,selectWritten=true)=>{const whole=items.map(cncWholeOffcutProposal).filter(Boolean);return (whole.length?whole:[{}]).slice(0,20).map(item=>({...item,length:item.length||"",width:item.width||"",keep:selectWritten&&item.source!=="manual"&&item.confidence==="written"&&Number.isFinite(Number(item.length))&&Number.isFinite(Number(item.width))&&Number(item.length)>0&&Number(item.width)>0}));};
     const recutPatch=(page,stock)=>{
       const sheetWidth=stock?.width||page.sheetWidth,sheetHeight=stock?.height||page.sheetHeight;
       if(Math.max(Number(sheetWidth),Number(sheetHeight))===Math.max(Number(page.drawingSheetWidth),Number(page.drawingSheetHeight))&&Math.min(Number(sheetWidth),Number(sheetHeight))===Math.min(Number(page.drawingSheetWidth),Number(page.drawingSheetHeight)))return {sheetWidth,sheetHeight,recutSheetError:"",offcutRows:reviewOffcuts(proposals(page))};
       const source=proposals(page)[0]||null,plan=cncRecutSheetPlan(source,sheetWidth,sheetHeight);
-      return {sheetWidth,sheetHeight,recutSheetError:plan.fits?"":plan.error||"The selected sheet is too small for this bottom-left recut layout.",offcutRows:reviewOffcuts(plan.offcuts||[])};
+      return {sheetWidth,sheetHeight,recutSheetError:plan.fits?"":plan.error||"The selected sheet is too small for this bottom-left recut layout.",offcutRows:reviewOffcuts(plan.offcuts||[],false)};
     };
     const update=(index,patch)=>setPages(current=>current.map((page,i)=>{
       if(i!==index)return page;
@@ -16198,7 +16199,7 @@ function compareCncOrders(a, b) {
         h(CncPanelTypeFields,{value:page,onChange:patch=>update(index,patch)}),
         h("div",{className:"space-y-3"},page.offcutRows.map((item,offcutIndex)=>h("div",{key:offcutIndex,className:"rounded-lg bg-cyan-50 border border-cyan-200 p-3"},[
           h("label",{className:"flex items-center gap-2 text-sm font-semibold text-cyan-900"},[h("input",{type:"checkbox",checked:!!item.keep,disabled:busy,"aria-label":`Keep offcut for sheet ${page.sheetNumber}${offcutIndex?` offcut ${offcutIndex+1}`:""}`,onChange:event=>updateOffcut(index,offcutIndex,{keep:event.target.checked})}),page.offcutRows.length>1?`Keep offcut ${offcutIndex+1}`:"Keep this offcut"]),
-          h("p",{className:"mt-1 text-xs text-cyan-900"},item.keep?"A 50 × 30 mm sticker prints when scheduled. Confirm the dimensions when completing the sheet; no stock is added now.":item.length&&item.width?`Detected leftover: ${item.length} × ${item.width} mm. Tick to keep it; otherwise it will not be saved.`:"Tick to enter a usable leftover; otherwise no offcut will be saved."),
+          h("p",{className:"mt-1 text-xs text-cyan-900"},item.keep?(item.confidence==="written"?"Written offcut from drawing selected automatically. Untick to leave it out. ":"")+"A 50 × 30 mm sticker prints when scheduled. Confirm the dimensions when completing the sheet; no stock is added now.":item.length&&item.width?`Detected leftover: ${item.length} × ${item.width} mm. Tick to keep it; otherwise it will not be saved.`:"Tick to enter a usable leftover; otherwise no offcut will be saved."),
           item.keep&&h("div",{className:"mt-2 grid grid-cols-2 gap-3"},[
             h("input",{type:"number",min:0.001,step:"any",className:inputCls,"aria-label":offcutIndex?`Off-cut ${offcutIndex+1} length`:"Off-cut length",value:item.length,onChange:event=>updateOffcut(index,offcutIndex,{length:event.target.value})}),
             h("input",{type:"number",min:0.001,step:"any",className:inputCls,"aria-label":offcutIndex?`Off-cut ${offcutIndex+1} width`:"Off-cut width",value:item.width,onChange:event=>updateOffcut(index,offcutIndex,{width:event.target.value})})

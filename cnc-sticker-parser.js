@@ -3,6 +3,18 @@
   const MAX_BYTES=32*1024*1024,MAX_PAGES=300;
   const clean=value=>String(value??'').trim().replace(/\s+/g,' ');
   const normal=value=>clean(value).toLocaleLowerCase('en-AU');
+  function headerReference(value){
+    // PDF.js emits separate items for a title-cell wrap. Rejoin only numeric
+    // continuation lines in this PANEL ID cell, never whitespace across a page
+    // or the separator before an end-plate suffix.
+    const raw=String(value??'').trim(),cap=raw.match(/\s+EP-\s*([A-Za-z0-9]*)\s*$/i);
+    const body=cap?raw.slice(0,cap.index):raw,suffix=cap?' EP-'+cap[1]:'';
+    const parts=body.split(/[\r\n]+/).map(clean).filter(Boolean),tail=parts.slice(1);
+    const suffixAfterNumber=/\d$/.test(parts.slice(0,-1).join(''));
+    if(parts.length>1&&/^[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*-\d*$/.test(parts[0])&&tail.every((part,index)=>index===tail.length-1?(/^\d+[A-Za-z]?$/.test(part)||suffixAfterNumber&&/^[A-Za-z]$/.test(part)):/^\d+$/.test(part)))
+      return parts.join('')+suffix;
+    return clean(body)+suffix;
+  }
   function parseHeader(text,page){
     const result={page,labelId:`page-${page}-main`,caps:[],warnings:[]};
     const blocked=message=>({...result,error:message});
@@ -11,7 +23,7 @@
     const headers=[...text.matchAll(/\bORDER\s*:\s*([^]*?)\s*PANEL\s*ID\s*:\s*([^]*?)\s*DATE\s*:\s*([\d/-]+)\s*m\s*(?:2|²)\s*:\s*([^\s]+)/gi)];
     const starts=[...text.matchAll(/\bORDER\s*:/gi)];
     if(headers.length!==1||starts.length!==1)return blocked(headers.length>1||starts.length>1?'More than one panel header — review this page manually.':'No readable panel ID and m² header — review this page manually.');
-    const [,orderText,referenceText,date,number]=headers[0],reference=clean(referenceText),order=clean(orderText),areaM2=Number(number),afterArea=text.slice(headers[0].index+headers[0][0].length);
+    const [,orderText,referenceText,date,number]=headers[0],reference=headerReference(referenceText),order=clean(orderText),areaM2=Number(number),afterArea=text.slice(headers[0].index+headers[0][0].length);
     if(!/^\d+(?:\.\d+)?$/.test(number)||/^\s+(?:[.,]?\s*\d|[eE][+-]?\d)/.test(afterArea)||!Number.isFinite(areaM2)||areaM2<=0||areaM2>99999||!reference||reference.length>120||/[\u0000-\u001f\u007f]/.test(reference))
       return blocked('Invalid panel ID or m² — review this page manually.');
     if(!order||order.length>200||/[\u0000-\u001f\u007f]/.test(order))return blocked('Invalid printed order — review this page manually.');
@@ -104,3 +116,4 @@
   const api={parsePage,extractPdf,parseAreaPage,extractAreasPdf};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.PanelStockCncStickerParser=api;
 })(typeof window==='object'?window:globalThis);
+
