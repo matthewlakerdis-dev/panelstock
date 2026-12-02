@@ -83,6 +83,8 @@ test('new CNC PDF upload discards old area overrides and stale old area callback
 
 test('sticker omissions and removal clear automatic m² while selected-project changes retain autofill and require fresh confirmation',async()=>{
  const parsed=labels(),before=plain(parsed),f=fixture({labels:parsed});await f.upload();await f.uploadStickers();f.changeArea(0,1,'.75');await f.sync();
+ assert.equal(nodes(f.sticker().draw()).some(n=>n.type==='select'&&n.props['aria-label']==='Matching panel for main-label'),false,'healthy matches stay hidden in the default issues view');
+ f.button(f.sticker(),'Show all panels').props.onClick();await f.sync();
  let choice=nodes(f.sticker().draw()).find(n=>n.type==='select'&&n.props['aria-label']==='Matching panel for main-label');choice.props.onChange({target:{value:'__omit__'}});await f.sync();assert.equal(String(f.fields()[0].props.value??''),'');assert.equal(Number(f.fields()[1].props.value),.75);
  const mainKey=f.bridges()[0].props.rowKeys[0]+':0';choice=nodes(f.sticker().draw()).find(n=>n.type==='select'&&n.props['aria-label']==='Matching panel for main-label');choice.props.onChange({target:{value:mainKey}});await f.sync();assert.equal(Number(f.fields()[0].props.value),1.234);await f.confirm();assert.equal(f.button(f.pdf,'Save reviewed sheets').props.disabled,false);
  nodes(f.pdf.draw()).find(n=>n.type===f.env.CncProjectPicker).props.onChange('Other site',{name:'Other site'});await f.sync();assert.equal(Number(f.fields()[0].props.value),1.234);assert.equal(Number(f.fields()[1].props.value),.75);
