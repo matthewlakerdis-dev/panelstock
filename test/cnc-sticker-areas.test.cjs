@@ -69,25 +69,27 @@ async function choose(v,id,value){input(v,'Matching panel for '+id).onChange({ta
 async function confirm(v){const checkbox=input(v,'Confirm reviewed sticker areas');assert.equal(checkbox.disabled,false);checkbox.onChange({target:{checked:true}});return v.settle();}
 async function acknowledge(v,value=true){input(v,'Confirm sticker order mismatch').onChange({target:{checked:value}});return v.settle();}
 async function remove(v){const button=v.draw().find(node=>node.type==='button'&&node.children?.includes('Remove sticker PDF'));assert.ok(button);button.onClick();return v.settle();}
+async function togglePanels(v,text){const button=v.draw().find(node=>node.type==='button'&&node.children?.includes(text));assert.ok(button,text);button.onClick();return v.settle();}
+const matchingControls=v=>v.draw().filter(node=>node.type==='select'&&node['aria-label']?.startsWith('Matching panel for '));
 
 test('actual View autofills main totals before confirmation and never renders component roles or calls backend context',async t=>{
- const v=view(t);await v.settle();assert.deepEqual(v.latest,{attached:false,ready:true,areaSuggestions:null,review:null});await upload(v);assert.equal(v.latest.attached,true);assert.equal(v.latest.ready,false);assert.equal(v.latest.review,null);assert.equal(v.latest.areaSuggestions.entries.length,2);assert.equal(input(v,'Matching panel for label-a').value,'draft-a');assert.equal(v.draw().filter(node=>node.type==='select').length,2);assert.doesNotMatch(words(v.draw()),/QA|exemption|Cap for|cap label|assembly/);
+ const v=view(t);await v.settle();assert.deepEqual(v.latest,{attached:false,ready:true,areaSuggestions:null,review:null});await upload(v);assert.equal(v.latest.attached,true);assert.equal(v.latest.ready,false);assert.equal(v.latest.review,null);assert.equal(v.latest.areaSuggestions.entries.length,2);assert.equal(matchingControls(v).length,0,'healthy matches are hidden by default');assert.equal(input(v,'Sticker match details').open,false,'details stay collapsed');await togglePanels(v,'Show all panels');assert.equal(input(v,'Matching panel for label-a').value,'draft-a');assert.equal(matchingControls(v).length,2);assert.doesNotMatch(words(v.draw()),/QA|exemption|Cap for|cap label|assembly/);
  await confirm(v);assert.equal(v.latest.ready,true);assert.equal(v.latest.review.purpose,'areas-only');assert.equal(v.latest.review.orderConfirmed,true);assert.equal(v.contexts,0);assert.equal(v.legacyReads,0);assert.equal(v.reads,1);assert.equal(Object.hasOwn(v.latest.review,'stickerReview'),false);assert.equal(Object.hasOwn(v.latest.review.labels[0],'caps'),false);assert.equal(api.applyAreas(v.latest.review,v.props.rows)[0].fabricationArea.areaM2,1.237);
 });
 test('uploading before project selection retains the PDF and matches after explicit selection without rereading',async t=>{
- const v=view(t,async()=>parsed(),{scope:{...scope,project:''},rows:targets().map(value=>({...value,jobReference:''}))});await v.settle();await upload(v);assert.match(words(v.draw()),/Choose a project above/);assert.ok(words(v.draw()).includes(file.name));assert.equal(v.draw().some(node=>node.type==='select'),false);assert.equal(v.latest.ready,false);assert.equal(v.latest.areaSuggestions,null);assert.equal(v.props.scope.project,'');v.props.scope=scope;v.props.rows=targets();await v.settle();assert.equal(v.reads,1);assert.equal(input(v,'Matching panel for label-a').value,'draft-a');assert.equal(v.latest.ready,false);
+ const v=view(t,async()=>parsed(),{scope:{...scope,project:''},rows:targets().map(value=>({...value,jobReference:''}))});await v.settle();await upload(v);assert.match(words(v.draw()),/Choose a project above/);assert.ok(words(v.draw()).includes(file.name));assert.equal(v.draw().some(node=>node.type==='select'),false);assert.equal(v.latest.ready,false);assert.equal(v.latest.areaSuggestions,null);assert.equal(v.props.scope.project,'');v.props.scope=scope;v.props.rows=targets();await v.settle();assert.equal(v.reads,1);assert.equal(matchingControls(v).length,0);await togglePanels(v,'Show all panels');assert.equal(input(v,'Matching panel for label-a').value,'draft-a');assert.equal(v.latest.ready,false);
 });
 test('missing order and rows produce a single prerequisite until usable main IDs arrive, without waiting for stock',async t=>{
- const v=view(t,async()=>parsed(),{scope:{...scope,orderNumber:''},rows:[]});await v.settle();await upload(v);assert.match(words(v.draw()),/Enter the order number/);assert.equal(v.draw().some(node=>node.type==='select'),false);v.props.scope=scope;await v.settle();assert.match(words(v.draw()),/one full main-panel ID/);v.props.rows=targets().map(value=>({...value,stockItemId:'',totalPanelArea:0}));await v.settle();assert.equal(v.reads,1);assert.equal(input(v,'Matching panel for label-a').value,'draft-a');assert.equal(v.latest.ready,false);assert.equal(v.latest.areaSuggestions.entries.length,2);
+ const v=view(t,async()=>parsed(),{scope:{...scope,orderNumber:''},rows:[]});await v.settle();await upload(v);assert.match(words(v.draw()),/Enter the order number/);assert.equal(v.draw().some(node=>node.type==='select'),false);v.props.scope=scope;await v.settle();assert.match(words(v.draw()),/one full main-panel ID/);v.props.rows=targets().map(value=>({...value,stockItemId:'',totalPanelArea:0}));await v.settle();assert.equal(v.reads,1);assert.equal(matchingControls(v).length,0);await togglePanels(v,'Show all panels');assert.equal(input(v,'Matching panel for label-a').value,'draft-a');assert.equal(v.latest.ready,false);assert.equal(v.latest.areaSuggestions.entries.length,2);
 });
 test('physical duplicates remain unselected until their exact sheet is chosen in the real View',async t=>{
- const v=view(t,async()=>parsed([label()]),{rows:[row('first','A','1'),row('second','A','8')]});await v.settle();await upload(v);assert.equal(input(v,'Matching panel for label-a').value,'');assert.match(words(v.draw()),/exact sheet and physical panel/);assert.equal(input(v,'Confirm reviewed sticker areas').disabled,true);await choose(v,'label-a','second');await confirm(v);assert.equal(v.latest.review.decisions['label-a'],'second');assert.equal(v.latest.areaSuggestions.entries.length,1);
+ const v=view(t,async()=>parsed([label()]),{rows:[row('first','A','1'),row('second','A','8')]});await v.settle();await upload(v);assert.equal(input(v,'Matching panel for label-a').value,'');assert.match(words(v.draw()),/exact sheet and physical panel/);assert.equal(input(v,'Confirm reviewed sticker areas').disabled,true);await choose(v,'label-a','second');assert.equal(matchingControls(v).length,0,'a manually resolved duplicate is no longer an issue');await confirm(v);assert.equal(v.latest.review.decisions['label-a'],'second');assert.equal(v.latest.areaSuggestions.entries.length,1);
 });
 test('unmatched labels need an explicit omission and removing the PDF clears automatic suggestions',async t=>{
  const v=view(t,async()=>parsed(),{rows:[row()]});await v.settle();await upload(v);assert.match(words(v.draw()),/No row has this full main-panel ID/);assert.equal(v.latest.ready,false);await choose(v,'label-b','__omit__');await confirm(v);assert.equal(v.latest.ready,true);assert.equal(v.latest.areaSuggestions.entries.length,1);await remove(v);assert.deepEqual(v.latest,{attached:false,ready:true,review:null,areaSuggestions:null});
 });
 test('printed order mismatch holds automatic-area acceptance until acknowledgement and unchecking invalidates approval',async t=>{
- const v=view(t,async()=>parsed([label('label-a','A',{order:'BATCH 8'})]),{rows:[row()]});await v.settle();await upload(v);assert.equal(v.latest.areaSuggestions.scopeConfirmed,false);assert.equal(input(v,'Confirm reviewed sticker areas').disabled,true);await acknowledge(v);assert.equal(v.latest.areaSuggestions.scopeConfirmed,true);assert.equal(v.latest.ready,false);await confirm(v);assert.equal(v.latest.ready,true);await acknowledge(v,false);assert.equal(v.latest.ready,false);assert.equal(v.latest.review,null);assert.equal(v.latest.areaSuggestions.scopeConfirmed,false);
+ const v=view(t,async()=>parsed([label('label-a','A',{order:'BATCH 8'})]),{rows:[row()]});await v.settle();await upload(v);assert.equal(matchingControls(v).length,0,'an order warning does not turn healthy IDs into issue cards');assert.match(words(v.draw()),/sticker order is BATCH 8/);assert.equal(v.latest.areaSuggestions.scopeConfirmed,false);assert.equal(input(v,'Confirm reviewed sticker areas').disabled,true);await acknowledge(v);assert.equal(v.latest.areaSuggestions.scopeConfirmed,true);assert.equal(v.latest.ready,false);await confirm(v);assert.equal(v.latest.ready,true);await acknowledge(v,false);assert.equal(v.latest.ready,false);assert.equal(v.latest.review,null);assert.equal(v.latest.areaSuggestions.scopeConfirmed,false);
 });
 test('changing the chosen project invalidates a ready proof but abbreviated printed names require no extra acknowledgement',async t=>{
  const v=view(t);await v.settle();await upload(v);await confirm(v);const old=v.latest.review;v.props.scope={...scope,project:'Other destination'};v.props.rows=targets().map(value=>({...value,jobReference:'Other destination'}));await v.settle();assert.equal(v.latest.ready,false);assert.equal(v.latest.review,null);assert.equal(v.draw().some(node=>node['aria-label']==='Confirm sticker order mismatch'),false);assert.equal(v.latest.areaSuggestions.entries.length,2);assert.throws(()=>api.applyAreas(old,v.props.rows));await confirm(v);assert.equal(v.latest.review.scope.project,'Other destination');assert.equal(v.latest.review.labels[0].project,'DT');
@@ -109,6 +111,57 @@ test('an account change while parsing cannot attach old-account m² to the new s
 });
 test('replacing the source resets approval and malformed partial PDFs remain attached but blocked',async t=>{
  let result=parsed();const v=view(t,async()=>result);await v.settle();await upload(v);await confirm(v);result=parsed([label('label-a','A',{areaM2:2})],{source:{...source,sha256:'b'.repeat(64),fileName:'new.pdf'}});await upload(v,{...file,name:'new.pdf'});assert.equal(v.latest.ready,false);assert.equal(v.latest.review,null);assert.equal(v.latest.areaSuggestions.entries[0].areaM2,2);await confirm(v);assert.equal(v.latest.review.source.sha256,'b'.repeat(64));result={source,rows:[label(),{page:2,error:'Unreadable main area'}]};await upload(v);assert.equal(v.latest.attached,true);assert.equal(v.latest.ready,false);assert.equal(v.latest.review,null);assert.equal(v.latest.areaSuggestions,null);assert.match(words(v.draw()),/Unreadable main area/);
+});
+
+test('issue-only review keeps healthy areas and resolves an ambiguous match without dropping its label',async t=>{
+ const rows=[row(),row('b-first','B','2'),row('b-second','B','8')],v=view(t,async()=>parsed(),{rows});
+ await v.settle();await upload(v);
+ assert.deepEqual(matchingControls(v).map(node=>node['aria-label']),['Matching panel for label-b']);
+ assert.equal(v.latest.areaSuggestions.entries.length,1);assert.equal(input(v,'Confirm reviewed sticker areas').disabled,true);
+ await choose(v,'label-b','b-second');
+ assert.equal(matchingControls(v).length,0);assert.equal(input(v,'Sticker match details').open,false);
+ assert.equal(v.latest.areaSuggestions.entries.length,2);await confirm(v);
+ const review=v.latest.review;assert.equal(review.labels.length,2);assert.deepEqual(review.decisions,{'label-a':'draft-a','label-b':'b-second'});
+ const saved=api.applyAreas(review,rows);assert.equal(saved[0].fabricationArea.areaM2,1.237);assert.equal(saved[2].fabricationArea.areaM2,.8);assert.equal(Object.hasOwn(saved[1],'fabricationArea'),false);
+ await togglePanels(v,'Show all panels');assert.equal(matchingControls(v).length,2);assert.deepEqual(v.latest.review,review);
+ await togglePanels(v,'Show issues only');assert.equal(matchingControls(v).length,0);assert.deepEqual(v.latest.review,review);
+});
+
+test('omitted labels leave the issue list but Show all can restore their unresolved choice',async t=>{
+ const v=view(t,async()=>parsed(),{rows:[row()]});await v.settle();await upload(v);
+ assert.deepEqual(matchingControls(v).map(node=>node['aria-label']),['Matching panel for label-b']);
+ await choose(v,'label-b','__omit__');assert.equal(matchingControls(v).length,0);await confirm(v);
+ const review=v.latest.review;assert.equal(review.labels.length,2);assert.equal(review.decisions['label-b'],'__omit__');assert.equal(v.latest.areaSuggestions.entries.length,1);
+ await togglePanels(v,'Show all panels');assert.equal(matchingControls(v).length,2);assert.equal(input(v,'Matching panel for label-b').value,'__omit__');assert.deepEqual(v.latest.review,review);
+ await choose(v,'label-b','');assert.equal(v.latest.ready,false);assert.equal(v.latest.review,null);
+ await togglePanels(v,'Show issues only');assert.deepEqual(matchingControls(v).map(node=>node['aria-label']),['Matching panel for label-b']);
+ assert.equal(input(v,'Confirm reviewed sticker areas').disabled,true);
+});
+
+test('both conflicting target claims appear until separate physical rows are selected',async t=>{
+ const stickers=parsed([label(),label('second-label','A',{page:2})]),rows=[row('first','A','1'),row('second','A','2')],v=view(t,async()=>stickers,{rows});
+ await v.settle();await upload(v);assert.equal(matchingControls(v).length,2);
+ await choose(v,'label-a','first');assert.deepEqual(matchingControls(v).map(node=>node['aria-label']),['Matching panel for second-label']);
+ await choose(v,'second-label','first');assert.equal(matchingControls(v).length,2,'show the first claim even though it is present in entries');
+ assert.match(words(v.draw()),/assigned more than once/);assert.equal(input(v,'Confirm reviewed sticker areas').disabled,true);
+ await choose(v,'second-label','second');assert.equal(matchingControls(v).length,0);await confirm(v);
+ assert.deepEqual(v.latest.review.decisions,{'label-a':'first','second-label':'second'});assert.equal(v.latest.areaSuggestions.entries.length,2);
+});
+
+test('valid quantity-expanded copies are hidden while every physical copy retains its area',async t=>{
+ const copies=parsed([label('repeat','A',{quantity:3,areaM2:.02})]),rows=[1,2,3].map(copyNumber=>row('copy-'+copyNumber,'A','1',{copyNumber})),v=view(t,async()=>copies,{rows});
+ await v.settle();await upload(v);assert.equal(matchingControls(v).length,0);assert.equal(v.latest.areaSuggestions.entries.length,3);
+ await confirm(v);const review=v.latest.review;assert.equal(review.labels.length,3);assert.equal(api.applyAreas(review,rows).reduce((sum,row)=>sum+row.fabricationArea.areaM2,0),.06);
+ await togglePanels(v,'Show all panels');assert.equal(matchingControls(v).length,3);assert.deepEqual(v.latest.review,review);
+});
+
+test('Show all persists ordinary row changes and resets for new PDFs, removals and account changes',async t=>{
+ const v=view(t);await v.settle();await upload(v);await togglePanels(v,'Show all panels');assert.equal(matchingControls(v).length,2);
+ v.props.rows=v.props.rows.slice().reverse();await v.settle();assert.equal(matchingControls(v).length,2,'row edits preserve the chosen view');
+ await upload(v,{...file,name:'replacement.pdf'});assert.equal(matchingControls(v).length,0);assert.equal(input(v,'Sticker match details').open,false);
+ await togglePanels(v,'Show all panels');await remove(v);await upload(v);assert.equal(matchingControls(v).length,0);
+ await togglePanels(v,'Show all panels');globalThis.PanelStock.username='another-operator';await v.settle();assert.equal(v.latest.attached,false);
+ await upload(v);assert.equal(matchingControls(v).length,0);assert.equal(input(v,'Sticker match details').open,false);
 });
 
 test('explicit QTY assigns each per-piece area once and quantity mismatch cannot autofill copies',()=>{
