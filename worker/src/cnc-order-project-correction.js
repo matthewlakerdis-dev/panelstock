@@ -25,12 +25,15 @@ function state(store,body){
  check(!selected.some(panel=>panel.sticker||capReference(panel)||store.read(ASSEMBLY_LINK_PREFIX+panel.id,null)),
   'This order contains reviewed stickers or panel components. Their project must be corrected together with their assembly review.',409);
  const records=store.readQaForDispatch(),loads=store.read('panel-dispatch-loads',[]),dispatches=store.read('qa-dispatches',[]),orders=store.read('orders',[]);
- const linkedLoads=loads.filter(load=>(load.panelIds||[]).some(id=>ids.has(id))||normal(load.project)===normal(scope.project)&&normal(load.orderNumber)===normal(scope.orderNumber));
- check(linkedLoads.every(load=>load.status==='waiting'&&!(load.legs||[]).length&&Array.isArray(load.panelIds)&&load.panelIds.length>0&&new Set(load.panelIds).size===load.panelIds.length&&load.panelIds.every(id=>ids.has(id))),
-  'An order already sent to powder coating or site, or sharing a load with another order, cannot change project here.',409);
- const assigned=linkedLoads.flatMap(load=>load.panelIds);
- check(new Set(assigned).size===assigned.length,'A panel belongs to more than one delivery load. Resolve this before changing project.',409);
- check(!dispatches.some(dispatch=>(dispatch.lines||[]).some(line=>line.kind==='panel'&&ids.has(line.id))),'This order has dispatch history and cannot change project here.',409);
+ const linkedLoads=loads.filter(load=>Array.isArray(load.panelIds)&&load.panelIds.some(id=>ids.has(id))||normal(load.project)===normal(scope.project)&&normal(load.orderNumber)===normal(scope.orderNumber));
+ const byId=new Map(panels.map(panel=>[panel.id,panel]));
+ for(const load of linkedLoads){
+  check(Array.isArray(load.panelIds),`Delivery load ${load.id||'(unknown)'} has an unreadable panel list. Review that load before changing project.`,409);
+  check(load.projectCorrections===undefined||Array.isArray(load.projectCorrections),`Delivery load ${load.id||'(unknown)'} has unreadable correction history. Review that load before changing project.`,409);
+  const foreign=load.panelIds.filter(id=>byId.has(id)&&!ids.has(id));
+  check(!foreign.length,`Delivery load ${load.id||'(unknown)'} also contains panels from another order (${foreign.map(id=>byId.get(id).panelNumber||id).join(', ')}). Review that shared load before changing this order's project.`,409);
+ }
+ const linkedDispatches=dispatches.filter(dispatch=>(dispatch.lines||[]).some(line=>line.kind==='panel'&&ids.has(line.id)));
  check(!loads.some(load=>!linkedLoads.includes(load)&&normal(load.project)===normal(target.name)&&normal(load.orderNumber)===normal(scope.orderNumber)),
   'The destination already has a delivery load for this order number',409);
  const after=selected.map(panel=>({...panel,jobReference:target.name,projectId:target.id}));
@@ -39,8 +42,8 @@ function state(store,body){
   'This move would detach an existing Site Order. Correct that order’s project first.',409);
  const targetOrders=orders.filter(order=>after.some(panel=>matchesSiteOrder(order,panel)));
  check(targetOrders.length<=1,'More than one Site Order matches the destination. Resolve the duplicate before moving this order.',409);
- check(targetOrders.every(order=>String(order.orderType).trim().toLowerCase()==='panels'&&!['dispatched','cancelled'].includes(order.status)&&!(order.receipts||[]).length&&!(order.dispatches||[]).length),
-  'The destination Site Order must be an active Panel order with no dispatch or receipt history',409);
+ check(targetOrders.every(order=>String(order.orderType).trim().toLowerCase()==='panels'),
+  'The destination Site Order must be a Panel order',409);
  const cad=store.orderDrawingProjects().filter(project=>project.drawingProgress&&normal(project.drawingProgress.projectName)===normal(scope.project)&&normal(project.drawingProgress.orderNumber)===normal(scope.orderNumber));
  check(cad.length===0,'This CNC order has linked CAD drawings. Correct their shared project before moving its CNC records.',409);
  const relevant=records.filter(record=>ids.has(record.id));
@@ -49,11 +52,12 @@ function state(store,body){
   'A recut or replacement is linked outside this order. Keep those records together before changing project.',409);
  const revision=store.read('revision',0),restoreEpoch=store.read('restoreEpoch',0);
  check(Number.isSafeInteger(revision)&&revision>=0&&revision<Number.MAX_SAFE_INTEGER&&Number.isSafeInteger(restoreEpoch)&&restoreEpoch>=0,'Refresh the current production revision',409);
- const snapshot=qaProductionSignature({selected,relevant,linkedLoads,target,targetOrders,revision,restoreEpoch});
- return {scope:{project:selected[0].jobReference,orderNumber:String(selected[0].orderNumber)},panels,selected,ids,after,target,records,loads,linkedLoads,revision,restoreEpoch,snapshot,
+ const snapshot=qaProductionSignature({selected,relevant,linkedLoads,linkedDispatches,target,targetOrders,revision,restoreEpoch});
+ return {scope:{project:selected[0].jobReference,orderNumber:String(selected[0].orderNumber)},panels,selected,ids,after,target,records,loads,linkedLoads,linkedDispatches,revision,restoreEpoch,snapshot,
   plan:{scope:{project:selected[0].jobReference,orderNumber:String(selected[0].orderNumber)},target:{id:target.id,name:target.name},snapshot,revision,restoreEpoch,
    panels:selected.map(panel=>({id:panel.id,reference:panel.panelNumber||'',sheetNumber:panel.sheetNumber||'',status:panel.status,completedAt:panel.completedAt??null,completedBy:panel.completedBy??null,qaStatus:relevant.find(record=>record.id===panel.id)?.status||'awaiting'})),
-   siteOrder:targetOrders[0]?{id:targetOrders[0].id,project:targetOrders[0].project,orderNumber:targetOrders[0].orderNumber}:null}};
+   deliveryHistory:{loads:linkedLoads.map(load=>({id:load.id,status:load.status,deliveries:(load.legs||[]).length,archivedPanels:load.panelIds.filter(id=>!byId.has(id)).length})),legacyDispatches:linkedDispatches.length},
+   siteOrder:targetOrders[0]?{id:targetOrders[0].id,project:targetOrders[0].project,orderNumber:targetOrders[0].orderNumber,status:targetOrders[0].status}:null}};
 }
 
 export function correctCncOrderProject(store,body,actor){
@@ -83,17 +87,21 @@ export function correctCncOrderProject(store,body,actor){
   });
   const nextLoads=current.loads.map(load=>{
    if(!current.linkedLoads.includes(load))return load;
-   const valid=load.productionSignature===loadSignature(load.panelIds.map(id=>before.get(id)));
+   // Only an unsent, intact waiting-load snapshot can be rebased. Historical
+   // manifests retain their exact production snapshot and all delivery evidence.
+   const unsent=load.status==='waiting'&&!(load.legs||[]).length;
+   const valid=unsent&&load.panelIds.every(id=>before.has(id))&&load.productionSignature===loadSignature(load.panelIds.map(id=>before.get(id)));
    let orderKey;try{orderKey=JSON.parse(load.orderKey);}catch{}
-   return {...load,project:current.target.name,projectId:current.target.id,...(Array.isArray(orderKey)?{orderKey:JSON.stringify([normal(current.target.name),...orderKey.slice(1)])}:{}),...(valid?{productionSignature:loadSignature(load.panelIds.map(id=>after.get(id)))}:{})};
+   const correction={id:body.mutationId,by:actor.username,at:now,reason,previousProject:load.project||'',previousProjectId:load.projectId||'',project:current.target.name,projectId:current.target.id};
+   return {...load,project:current.target.name,projectId:current.target.id,projectCorrections:[...(load.projectCorrections||[]),correction],...(unsent&&Array.isArray(orderKey)?{orderKey:JSON.stringify([normal(current.target.name),...orderKey.slice(1)])}:{}),...(valid?{productionSignature:loadSignature(load.panelIds.map(id=>after.get(id)))}:{})};
   });
-  const revision=current.revision+1,summary={scope:current.scope,target:{id:current.target.id,name:current.target.name},panelIds:current.selected.map(panel=>panel.id),reason},result={ok:true,summary,revision};
+  const revision=current.revision+1,summary={scope:current.scope,target:{id:current.target.id,name:current.target.name},panelIds:current.selected.map(panel=>panel.id),loadIds:current.linkedLoads.map(load=>load.id),legacyDispatchIds:current.linkedDispatches.map(dispatch=>dispatch.id),reason},result={ok:true,summary,revision};
   store.write('app:cncPanels',nextPanels);
   if(qaChanged)store.write('qa-checks',nextRecords);
   if(current.linkedLoads.length)store.write('panel-dispatch-loads',nextLoads);
   store.write('app:transactions',[{id:crypto.randomUUID(),type:'cnc',source:'cnc-order-project-correction',user:actor.username,timestamp:now,serverTimestamp:now,qty:'',panelRecordIds:summary.panelIds,reason,desc:`Changed CNC order ${current.scope.orderNumber} project: ${current.scope.project} → ${current.target.name}`},...store.read('app:transactions',[])]);
   store.write('revision',revision);store.audit(actor.username,'cnc-order-project-corrected',{mutationId:body.mutationId,...summary,revision});
-  store.write(receiptKey,{by:actor.username,at:now,fingerprint,result});changed=true;return result;
+  store.write(receiptKey,{by:actor.username,at:now,fingerprint,result,originalLoads:current.linkedLoads});changed=true;return result;
  });
  if(changed)store.broadcastRevision(result.revision);return result;
 }

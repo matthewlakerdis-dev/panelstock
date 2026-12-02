@@ -40,15 +40,12 @@ test('non-admins and unauthorized field changes cannot write',()=>{
  for(const actor of [{username:'manager',isAdmin:false,tasks:{'factory.cnc':true}},{username:'viewer'}]){const f=fixture();assert.throws(()=>f.preview({},actor),/administrators/);assert.deepEqual(f.writes,[]);}
  for(const patch of [{confirmed:false},{reason:'  '},{status:'pending'},{targetProjectId:'missing'}]){const f=fixture();assert.throws(()=>f.save(patch));assert.deepEqual(f.writes,[]);}
 });
-test('target CNC collisions, duplicate identities, mixed loads and prior dispatch are blocked',()=>{
+test('target CNC collisions, duplicate identities and genuinely shared loads are blocked',()=>{
  const cases=[
   {'app:cncPanels':[panel,{...panel,id:'already-in-target',jobReference:target.name}]},
   {'app:cncPanels':[panel,{...panel}]},
-  {'panel-dispatch-loads':[{id:'mixed',panelIds:[panel.id,'another'],status:'waiting',legs:[]}]},
-  {'panel-dispatch-loads':[{id:'sent',panelIds:[panel.id],status:'at_powder_coaters',legs:[{destinationType:'powder_coaters'}]}]},
-  {'qa-dispatches':[{id:'legacy',lines:[{kind:'panel',id:panel.id}]}]},
+  {'app:cncPanels':[panel,{...panel,id:'another',jobReference:'Another project'}],'panel-dispatch-loads':[{id:'mixed',panelIds:[panel.id,'another'],status:'waiting',legs:[]}]},
   {orders:[{id:'source-site-order',project:scope.project,orderNumber:'101',orderType:'Panels',status:'submitted'}]},
-  {orders:[{id:'sent-site-order',project:target.name,projectId:target.id,orderNumber:'101',orderType:'Panels',status:'dispatched'}]}
  ];
  for(const extra of cases){const f=fixture(extra);assert.throws(()=>f.preview());assert.deepEqual(f.writes,[]);}
 });
@@ -63,4 +60,35 @@ test('sticker, component, CAD and outside recut links cannot silently lose their
 });
 test('late persistence failures roll the project, QA, loads and revision back together',()=>{
  const f=fixture(),body=f.payload(),before=structuredClone(f.docs);f.store.audit=()=>{throw Error('storage failure');};assert.throws(()=>correctCncOrderProject(f.store,body,admin),/storage failure/);assert.deepEqual(f.docs,before);assert.deepEqual(f.broadcasts,[]);
+});
+test('coating, final QA, ready and dispatched loads retain their manifests, status and delivery evidence after correction',()=>{
+ for(const status of ['at_powder_coaters','awaiting_final_qa','ready_for_site','dispatched_to_site','waiting']){
+  const f=fixture();const load=f.docs['panel-dispatch-loads'][0];Object.assign(load,{status,legs:[{destinationType:'powder_coaters',destination:'Original coater',at:'2026-11-03T00:00:00Z',by:'manager',driver:'Original driver',transport:'Truck',mutationId:'original-delivery',fingerprint:'original-dispatch-fingerprint',panelIds:[panel.id]},{destinationType:'site',destination:'Original site',at:'2026-11-10T00:00:00Z',by:'dispatcher',signature:{id:'signed-original'},notes:'Historical delivery'}],coatingCompleted:{by:'coater',at:'2026-11-08'},finalQa:{by:'inspector',at:'2026-11-09'},dispatchRevision:2,dispatchReversals:[{id:'earlier-reversal',reason:'Original correction'}]});
+  const before=structuredClone(f.docs),preview=f.preview();assert.equal(preview.plan.deliveryHistory.loads[0].status,status);assert.equal(preview.plan.deliveryHistory.loads[0].deliveries,2);
+  const body=f.payload();correctCncOrderProject(f.store,body,admin);const saved=f.docs['panel-dispatch-loads'][0];
+  assert.equal(saved.project,target.name);assert.equal(saved.projectId,target.id);assert.equal(saved.status,status);
+  for(const key of ['id','panelIds','legs','coatingCompleted','finalQa','dispatchRevision','dispatchReversals','fabrication','productionSignature','orderKey'])assert.deepEqual(saved[key],before['panel-dispatch-loads'][0][key],key);
+  assert.equal(saved.projectCorrections[0].previousProject,scope.project);assert.equal(saved.projectCorrections[0].reason,body.reason);
+  const receipt=f.docs['cnc-order-project-correction:'+body.mutationId];assert.deepEqual(receipt.originalLoads,before['panel-dispatch-loads']);
+  assert.deepEqual(f.docs['qa-checks'][0].latest,before['qa-checks'][0].latest);assert.deepEqual(f.docs['qa-checks'][0].history,before['qa-checks'][0].history);
+ }
+});
+test('legacy dispatches and a signed, dispatched Site Order are not rewritten or reversed',()=>{
+ const dispatch={id:'legacy-delivery',project:scope.project,orderNumber:'101',at:'2026-11-10',driver:'Original driver',signature:'original-signature',lines:[{kind:'panel',id:panel.id}],photos:[{id:'original-photo'}]};
+ const order={id:'site-order',project:target.name,projectId:target.id,orderNumber:'101',orderType:'Panels',status:'dispatched',receipts:[{id:'receipt',signature:'original-receipt-signature'}],dispatches:[{mutationId:'original-shipment',at:'2026-11-10'}]};
+ const f=fixture({'qa-dispatches':[dispatch],orders:[order]}),preview=f.preview();assert.equal(preview.plan.deliveryHistory.legacyDispatches,1);assert.equal(preview.plan.siteOrder.status,'dispatched');
+ f.save();assert.deepEqual(f.docs['qa-dispatches'],[dispatch]);assert.deepEqual(f.docs.orders,[order]);assert.ok(!f.writes.includes('qa-dispatches'));assert.ok(!f.writes.includes('orders'));
+});
+test('archived and empty historical load memberships keep their original IDs and snapshots',()=>{
+ for(const members of [[panel.id,'archived-panel'],['archived-panel'],[]]){
+  const f=fixture(),load=f.docs['panel-dispatch-loads'][0];Object.assign(load,{panelIds:members,status:'dispatched_to_site',productionSignature:'original-historical-snapshot',legs:[{destinationType:'site',at:'2026-11-10'}]});
+  const before=structuredClone(load);assert.equal(f.preview().plan.deliveryHistory.loads[0].archivedPanels,members.filter(id=>id==='archived-panel').length);f.save();const saved=f.docs['panel-dispatch-loads'][0];assert.deepEqual(saved.panelIds,before.panelIds);assert.equal(saved.productionSignature,before.productionSignature);assert.deepEqual(saved.legs,before.legs);assert.equal(saved.status,before.status);
+ }
+});
+test('changed legacy delivery evidence requires a new preview even when CNC revision is unchanged',()=>{
+ const f=fixture({'qa-dispatches':[{id:'legacy-delivery',at:'2026-11-10',lines:[{kind:'panel',id:panel.id}]}]}),body=f.payload();f.docs['qa-dispatches'][0].at='2026-11-11';assert.throws(()=>correctCncOrderProject(f.store,body,admin),/changed/);assert.deepEqual(f.writes,[]);
+});
+test('a shared load reports its ID and the unrelated panel reference without moving any records',()=>{
+ const other={...panel,id:'another-panel',jobReference:'Another project',panelNumber:'OTHER-1'},f=fixture({'app:cncPanels':[panel,other],'panel-dispatch-loads':[{id:'shared-truck',status:'dispatched_to_site',panelIds:[panel.id,other.id],legs:[{destinationType:'site'}]}]});
+ assert.throws(()=>f.preview(),/shared-truck.*OTHER-1.*shared load/);assert.deepEqual(f.writes,[]);
 });
