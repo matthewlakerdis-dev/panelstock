@@ -81,6 +81,7 @@ import {reconcilePanelLoads,panelLoadView,transitionPanelLoad,splitPanelDispatch
 import {handleCadProjects} from './cad-projects.js';
 import {orderDrawingProgress} from './order-drawing-progress.js';
 import {updatePanelDrawing,checkPanelDrawingEdit} from './panel-drawing-progress.js';
+import {previewOrderNumber,correctOrderNumber} from './order-number-correction.js';
 import {buildSiteOrderRows} from './site-orders-excel.js';
 import {orderProductionProgress} from './order-production-progress.js';
 import {updateGateProduction,checkGateOrderEdit} from './gate-order-progress.js';
@@ -1145,6 +1146,8 @@ export class InventoryStore extends DurableObject {
       if(receiptPath && method==='POST'){const result=await submitOrderReceipt(this,receiptPath[1],body,actor);return ok(result,result.ok?200:409);}
       const drawingPath=path.match(/^\/orders\/([a-zA-Z0-9-]{16,100})\/drawing$/);
       if(drawingPath && method==='POST'){const result=updatePanelDrawing(this,drawingPath[1],body,actor);return ok(result,result.ok?200:409);}
+      const numberPath=path.match(/^\/orders\/([a-zA-Z0-9-]{16,100})\/(number-preview|number)$/);
+      if(numberPath && method==='POST'){const result=(numberPath[2]==='number-preview'?previewOrderNumber:correctOrderNumber)(this,numberPath[1],body,actor);return ok(result,result.ok?200:409);}
       const progressPath=path.match(/^\/orders\/([a-zA-Z0-9-]{16,100})\/progress$/);
       if(progressPath && method==='GET')return ok(orderProductionProgress(this,progressPath[1],actor));
       if(progressPath && method==='POST'){const result=updateGateProduction(this,progressPath[1],body,actor);return ok(result,result.ok?200:409);}
