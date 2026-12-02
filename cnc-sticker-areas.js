@@ -4,6 +4,9 @@
   const object=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
   const text=(value,max,empty=false)=>typeof value==='string'&&value===value.trim()&&value.length<=max&&(empty||!!value)&&!/[\u0000-\u001f\u007f]/.test(value);
   const normal=value=>String(value??'').trim().replace(/\s+/g,' ').toLocaleLowerCase('en-AU');
+  // A printed ORDER prefix is a title-block label, not part of a numeric order.
+  // Keep batch names, combined orders and the digit string itself unchanged.
+  const orderKey=value=>normal(value).replace(/^order\s*(?:(?:number|no\.?)\s*)?[#:]?\s*(\d+)$/,'$1');
   const owner=()=>root.PanelStock?.username??null;
   function check(value,message){if(!value)throw Error(message);}
   function scopeOf(value){check(object(value)&&text(value.project,120)&&text(value.orderNumber,200),'Choose the target project and order before matching sticker m².');return {project:value.project,orderNumber:value.orderNumber};}
@@ -49,12 +52,12 @@
       keys.add(row.targetKey);
       let kind;try{kind=partType(row.panelNumber);}catch(error){issues.push(error.message);continue;}
       if(kind==='aggregate'){warnings.push(`Sheet ${row.sheetNumber||'—'}: use one main-panel ID per scheduling row to autofill m². Existing combined records are kept unchanged.`);continue;}
-      if(kind!=='main'||!text(String(row.sheetNumber??''),200)||row.status&&row.status!=='pending'||normal(row.jobReference)!==normal(chosen.project)||normal(row.orderNumber)!==normal(chosen.orderNumber))continue;
+      if(kind!=='main'||!text(String(row.sheetNumber??''),200)||row.status&&row.status!=='pending'||normal(row.jobReference)!==normal(chosen.project)||orderKey(row.orderNumber)!==orderKey(chosen.orderNumber))continue;
       targets.push({...row});
     }
     try{source=normalizeSource(parsed);}catch(error){issues.push(error.message);return {targets,labels:[],suggestions:{},issues,warnings,entries,totalArea:0,ready:false,orderMismatch:false};}
     const labels=source.rows,byLabel=new Map(labels.map(label=>[label.labelId,label])),byTarget=new Map(targets.map(target=>[target.targetKey,target]));
-    const mismatchedOrders=new Set(labels.filter(label=>normal(label.order)!==normal(chosen.orderNumber)).map(label=>label.order));
+    const mismatchedOrders=new Set(labels.filter(label=>orderKey(label.order)!==orderKey(chosen.orderNumber)).map(label=>label.order));
     for(const order of mismatchedOrders)warnings.push(`The sticker order is ${order||'not printed'}. Confirm its use for the selected order.`);
     for(const label of labels){
       const matches=targets.filter(target=>normal(target.panelNumber)===normal(label.reference)),copies=labels.filter(other=>normal(other.reference)===normal(label.reference));
