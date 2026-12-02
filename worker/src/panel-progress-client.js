@@ -2,7 +2,7 @@ import {panelProgressStageDefinitions,panelProgressStages,panelProgressSummary} 
 export function panelProgressApp(options){
  const root=options.root,base=String(options.workerUrl||'').replace(/\/$/,''),controller=new AbortController(),expanded=new Set(),urls=new Set();
  const $=selector=>root.querySelector(selector),esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- let data=null,destroyed=false,busy=false,requestVersion=0,context=null,focused=false;
+ let data=null,destroyed=false,busy=false,loading=0,requestVersion=0,context=null,focused=false;
  const current=()=>!destroyed&&(!options.currentUsername||options.currentUsername()===options.username);
  const message=text=>{if(!current())return;$('#notice').textContent=text||'';const notice=$('#dialogNotice');if(notice)notice.textContent=text||'';};
  const date=value=>value?new Date(value).toLocaleString('en-AU',{timeZone:'Australia/Brisbane'}):'Not recorded';
@@ -19,13 +19,13 @@ export function panelProgressApp(options){
   if(!response.ok){const error=Error(result.error||'The request could not be completed.');error.status=response.status;throw error;}return result;
  }
  async function load(){
-  const version=++requestVersion;
+  const version=++requestVersion;loading++;
   try{const result=await api('/panel-progress/orders');if(!current()||version!==requestVersion)return false;
    const changed=JSON.stringify(result)!==JSON.stringify(data);data=result;
    if(!focused&&options.orderId){const order=orderFor(options.orderId);if(order)for(const key of keys([order]))expanded.add(key);}
    if(changed)render();
    if(!focused&&options.orderId){focused=true;root.querySelector('[data-panel-order="'+CSS.escape(options.orderId)+'"]')?.scrollIntoView({block:'start'});}return true;
-  }catch(error){if(current()&&version===requestVersion)message(error.message);return false;}
+  }catch(error){if(current()&&version===requestVersion)message(error.message);return false;}finally{loading--;}
  }
  function visibleOrders(){const query=$('#query').value.trim().toLowerCase(),scope=$('#scope').value;return (data?.orders||[]).filter(order=>(scope==='all'||(scope==='complete'?order.complete:!order.complete))&&(!query||[order.project,order.orderNumber,order.location,...order.pieces.map(piece=>piece.label)].some(value=>String(value||'').toLowerCase().includes(query))));}
  function cells(stages){return stages.map(stage=>`<td class="stage-cell is-${stage.state}" aria-label="${esc(stage.label+': '+stage.detail)}" title="${esc(stage.label+': '+stage.detail)}"><span class="stage-marker">${symbol(stage.state)}</span></td>`).join('');}
@@ -92,7 +92,7 @@ export function panelProgressApp(options){
   catch(error){if(current()&&context===ctx){ctx.blocked=true;form.querySelector('[data-action="reload-drawn"]').hidden=false;form.querySelector('select').disabled=true;message(error.message+' Reload current progress before saving again.');}}finally{busy=false;}
  },{signal:controller.signal});
  $('#query').addEventListener('input',render,{signal:controller.signal});$('#scope').addEventListener('change',render,{signal:controller.signal});$('#editor').addEventListener('cancel',()=>{context=null;},{signal:controller.signal});
- const refresh=()=>{if(current()&&!busy&&!$('#editor').open&&!document.hidden&&document.activeElement!==$('#query'))void load();};
+ const refresh=()=>{if(current()&&!busy&&!loading&&!$('#editor').open&&!document.hidden&&document.activeElement!==$('#query'))void load();};
  window.addEventListener('focus',refresh,{signal:controller.signal});window.addEventListener('online',refresh,{signal:controller.signal});window.addEventListener('panelstock-remote-change',refresh,{signal:controller.signal});document.addEventListener('visibilitychange',refresh,{signal:controller.signal});const timer=setInterval(refresh,5000);
  void load();return {destroy(){destroyed=true;requestVersion++;clearInterval(timer);controller.abort();for(const url of urls)URL.revokeObjectURL(url);$('#editor')?.close();root.innerHTML='';}};
 }
