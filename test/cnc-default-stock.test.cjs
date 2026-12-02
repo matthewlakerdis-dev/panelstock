@@ -20,7 +20,7 @@ function fixture(options={}){
  for(const key of ['CncProjectPicker','CncStockPicker','CncPartsEditor','CncPanelTypeFields','CncStickerClearWarning','PageHeading','Field','Upload','Trash2'])env[key]=key;
  env.import_react={createElement:h,useState,useRef,useEffect};
  const code=['normalizeCncInput','cncDuplicateKey','cncDuplicateError','cncSheetKey','cncPdfImportPlan','cncWholeOffcutProposal','cncRecutSheetPlan','cncPdfStockMatch','expandCncPdfSheets','cncPartRowsError','CncPdfImport'].map(fn).join('\n');vm.createContext(env);vm.runInContext(code,env);
- const props={variants:options.variants||stocks(),offcuts:options.offcuts||[],cncPanels:[],onSave:(...args)=>{saves.push(plain(args));return false;},onClose(){throw Error('Rejected staging must stay open');}};
+ const props={variants:options.variants||stocks(),offcuts:options.offcuts||[],cncPanels:options.cncPanels||[],onSave:(...args)=>{saves.push(plain(args));return false;},onClose(){throw Error('Rejected staging must stay open');}};
  const draw=()=>{cursor=0;return nodes(env.CncPdfImport(props));};
  async function sync(){for(let i=0;i<4;i++){draw();for(const run of effects.splice(0))run();await tick();}return draw();}
  const defaults=()=>draw().find(n=>n.props['aria-label']==='Default stock item');
@@ -51,7 +51,7 @@ test('missing or duplicate size variants leave a clear unresolved sheet and bloc
  const f=fixture({variants:[...stocks(),stock('duplicate',4000,1250)]});await f.sync();f.selectProfile();await f.upload();await f.sync();assert.deepEqual(f.pickers().map(n=>n.props.selected),['','variant:medium-3200']);assert.match(text(f.draw()),/no unique stocked SKU matching the drawn 4000 × 1250 mm/);assert.equal(f.button('Save reviewed sheets').props.disabled,true);f.save();assert.equal(f.saves.length,0);f.close();
 });
 test('explicit drawing thickness and source offcut kind require review instead of choosing the default full sheet',async()=>{
- const variants=[...stocks(),stock('four',4000,1250,profile.color,{thickness:4})],f=fixture({variants,pages:[page(1),page(2,3200,1250,{stockType:'offcut'})]});await f.sync();f.selectProfile(profile.color,4);await f.upload();await f.sync();assert.ok(f.pickers().every(n=>n.props.selected===''));assert.match(text(f.draw()),/drawing thickness \(3 mm\).*default stock item \(4 mm\)/);assert.match(text(f.draw()),/drawing specifies offcut stock/);assert.equal(f.button('Save reviewed sheets').props.disabled,true);f.close();
+ const variants=[...stocks(),stock('four',4000,1250,profile.color,{thickness:4})],f=fixture({variants,pages:[page(1),page(2,3200,1250,{stockType:'offcut',material:'Solid Aluminium 4 mm'})]});await f.sync();f.selectProfile(profile.color,4);await f.upload();await f.sync();assert.ok(f.pickers().every(n=>n.props.selected===''));assert.match(text(f.draw()),/drawing thickness \(3 mm\).*default stock item \(4 mm\)/);assert.match(text(f.draw()),/No unique available offcut/);assert.equal(f.button('Save reviewed sheets').props.disabled,true);f.close();
 });
 test('inventory refresh cannot fall back to the printed family when the selected default disappears or reaches zero',async()=>{
  for(const mode of ['removed','zero']){const f=fixture();await f.sync();f.selectProfile();await f.upload();await f.sync();const selected=f.defaults().props.value;await f.inventory(stocks().filter(s=>mode==='zero'||s.color==='Milled').map(s=>s.color===profile.color?{...s,qty:0}:s));assert.equal(f.defaults().props.value,selected);assert.ok(f.pickers().every(n=>n.props.selected===''));assert.match(text(f.draw()),/no unique stocked SKU/);assert.equal(f.button('Save reviewed sheets').props.disabled,true);f.close();}
@@ -64,4 +64,70 @@ test('latest default selection and latest file win after asynchronous analysis; 
 });
 test('a vanished family during analysis remains unresolved and a stale non-empty profile key never means no default',async()=>{
  let finish;const f=fixture({analyse:()=>new Promise(resolve=>{finish=resolve;})});await f.sync();f.selectProfile();const key=f.defaults().props.value,pending=f.upload();await tick();await f.inventory(stocks().filter(s=>s.color==='Milled'));finish({ok:true,json:async()=>({pages:[page()]})});await pending;await f.sync();assert.equal(f.defaults().props.value,key);assert.equal(f.pickers()[0].props.selected,'');f.defaults().props.onChange({target:{value:key}});await f.sync();assert.equal(f.defaults().props.value,key);assert.equal(f.pickers()[0].props.selected,'');f.close();
+});
+
+const offcutStock=(id='offcut',qty=1,extra={})=>stock(id,600,1200,profile.color,{qty,itemType:'offcut',dimensionOrder:'sheet',...extra});
+const offcutPage=(extra={})=>page(1,600,1200,{stockType:'offcut',finish:profile.color,panelArea:.3,jobReference:'141 Queen Street Mall',...extra});
+const pendingOffcut=(extra={})=>({id:'pending',panelNumber:'OTHER',jobReference:'Other project',orderNumber:'OTHER',sheetNumber:'9',stockItemType:'offcut',stockItemId:'offcut',status:'pending',...extra});
+
+test('an offcut drawing matches only one exact existing offcut, with or without a default family',()=>{
+ const cut=offcutStock(),full=stock('same-size-full',600,1200);
+ assert.equal(matchStock(offcutPage(),[full,cut],profile),cut);assert.equal(matchStock(offcutPage(),[full,cut]),cut);
+ assert.equal(matchStock(offcutPage({stockType:'OFF-CUT',sheetWidth:1200,sheetHeight:600}),[cut],profile),cut);
+ assert.equal(matchStock(offcutPage(),[full],profile),null);assert.equal(matchStock(offcutPage(),[full]),null);
+ assert.equal(matchStock(offcutPage({stockType:'sheet'}),[cut]),null);assert.equal(matchStock(offcutPage({stockType:'sheet'}),[full,cut]),full);
+ assert.equal(matchStock(offcutPage({finish:'Copied wrong finish'}),[cut],profile),cut,'the chosen default remains authoritative');
+ assert.equal(matchStock(offcutPage({finish:'Copied wrong finish'}),[cut]),null);
+});
+
+test('offcut stock matching rejects wrong specifications, exhausted pieces, ambiguous records and unusable sizes',()=>{
+ for(const extra of [{width:599},{width:601},{height:1199},{height:1201},{material:'Alpolic'},{color:'Similar Champagne'},{thickness:4},{qty:0},{qty:-1},{qty:.5},{qty:NaN},{qty:Infinity},{width:NaN},{height:Infinity}])assert.equal(matchStock(offcutPage(),[offcutStock('offcut',1,extra)],profile),null,JSON.stringify(extra));
+ assert.equal(matchStock(offcutPage({material:'Solid Aluminium 4 mm'}),[offcutStock()],profile),null);
+ assert.equal(matchStock(offcutPage({finish:''}),[offcutStock()]),null);
+ assert.equal(matchStock(offcutPage(),[offcutStock(),offcutStock('second')],profile),null,'two physical stock records require a choice');
+ assert.equal(matchStock(offcutPage(),[{length:600,width:1200,qty:1,id:'proposal',itemType:'offcut',material:profile.material,color:profile.color,thickness:3}],profile),null,'leftover proposals are not inventory width/height records');
+});
+
+test('offcut availability counts pending physical sheets once and credits only this order sheet in the selected project',()=>{
+ const cut=offcutStock(),held=pendingOffcut();assert.equal(matchStock(offcutPage(),[cut],profile,[held]),null);
+ const double=offcutStock('offcut',2);assert.equal(matchStock(offcutPage(),[double],profile,[held,{...held,id:'another-panel',panelNumber:'ANOTHER'}]),double);
+ assert.equal(matchStock(offcutPage(),[double],profile,[held,{...held,id:'other-sheet',sheetNumber:'10'}]),null);
+ const own=pendingOffcut({jobReference:'141 Queen Street Mall',orderNumber:'BATCH 4',sheetNumber:'1'});
+ assert.equal(matchStock(offcutPage(),[cut],profile,[own]),cut);
+ assert.equal(matchStock(offcutPage(),[cut],profile,[{...own,status:'unknown'}]),null,'only pending records receive replacement credit');
+ assert.equal(matchStock(offcutPage({orderNumber:'Order44'}),[cut],profile,[{...own,orderNumber:'44'}]),cut,'order prefixes follow scheduling normalization');
+ for(const patch of [{jobReference:''},{jobReference:'Other project'},{orderNumber:'BATCH 5'},{sheetNumber:'2'}])assert.equal(matchStock(offcutPage(patch),[cut],profile,[own]),null,JSON.stringify(patch));
+ assert.equal(matchStock(offcutPage(),[cut],profile,[{...held,status:'completed'}]),cut);
+});
+
+test('PDF import auto-selects existing offcut stock and keeps the drawing axes and written leftover decision',async()=>{
+ const leftover={length:100,width:100,dimensionOrder:'sheet',confidence:'written',minimumOffcutSize:1,cutEdgeAllowance:0};
+ const f=fixture({variants:stocks(),offcuts:[offcutStock('offcut',1,{width:1200,height:600})],pages:[page(),offcutPage({page:2,sheetNumber:'2',proposedOffcut:leftover})]});await f.sync();f.selectProfile();await f.upload();await f.sync();
+ assert.deepEqual(f.pickers().map(n=>n.props.selected),['variant:medium-4000','offcut:offcut']);assert.doesNotMatch(text(f.draw()),/No unique available offcut/);assert.equal(f.calls.length,1);assert.equal(f.saves.length,0);
+ assert.equal(f.draw().find(n=>n.props['aria-label']==='Keep offcut for sheet 2').props.checked,true);
+ f.save();assert.equal(f.saves.length,1);const row=f.saves[0][0][1];assert.equal(row.stockItemType,'offcut');assert.equal(row.stockItemId,'offcut');assert.equal(row.stockSku,'SKU-offcut');assert.deepEqual([row.sheetWidth,row.sheetHeight],[600,1200]);assert.equal(row.pendingOffcuts.length,1);f.close();
+});
+
+test('an offcut-only stock family can be selected and no-profile metadata can also match it',async()=>{
+ const cut=offcutStock(),f=fixture({variants:[],offcuts:[cut],pages:[offcutPage({finish:'Copied finish'})]});await f.sync();f.selectProfile();await f.upload();await f.sync();assert.equal(f.pickers()[0].props.selected,'offcut:offcut');f.close();
+ const printed=fixture({variants:[],offcuts:[cut],pages:[offcutPage()]});await printed.sync();await printed.upload();await printed.sync();assert.equal(printed.pickers()[0].props.selected,'offcut:offcut');printed.close();
+});
+
+test('project and reservation refreshes rematch automatic offcuts while retaining operator area and keep decisions',async()=>{
+ const own=pendingOffcut({jobReference:'141 Queen Street Mall',orderNumber:'BATCH 4',sheetNumber:'1'}),f=fixture({variants:stocks(),offcuts:[offcutStock()],cncPanels:[own],pages:[offcutPage({proposedOffcut:{length:100,width:100,confidence:'written'}})]});await f.sync();f.selectProfile();await f.upload();await f.sync();assert.equal(f.pickers()[0].props.selected,'offcut:offcut');
+ const key=f.partsEditors()[0].props.rowKeys[0];f.partsEditors()[0].props.onAreaChange(key,'.222');f.draw().find(n=>n.props['aria-label']==='Keep offcut for sheet 1').props.onChange({target:{checked:false}});await f.sync();
+ const choose=name=>f.draw().find(n=>n.type==='CncProjectPicker').props.onChange(name,{name});choose('Different project');await f.sync();assert.equal(f.pickers()[0].props.selected,'');choose('141 Queen Street Mall');await f.sync();assert.equal(f.pickers()[0].props.selected,'offcut:offcut');
+ assert.equal(f.partsEditors()[0].props.areaValues[key].raw,'.222');assert.equal(f.draw().find(n=>n.props['aria-label']==='Keep offcut for sheet 1').props.checked,false);
+ f.props.cncPanels=[own,pendingOffcut()];await f.sync();assert.equal(f.pickers()[0].props.selected,'');assert.equal(f.button('Save reviewed sheets').props.disabled,true);f.close();
+});
+
+test('manual stock selection stays deliberate when the default family, project or reservations change',async()=>{
+ const chosen=offcutStock('manual',2,{color:'Milled'}),f=fixture({variants:stocks(),offcuts:[offcutStock(),chosen],pages:[offcutPage()]});await f.sync();f.selectProfile();await f.upload();await f.sync();f.pickers()[0].props.onSelect(chosen);await f.sync();
+ f.selectProfile('Milled');f.draw().find(n=>n.type==='CncProjectPicker').props.onChange('Other project',{name:'Other project'});f.props.cncPanels=[pendingOffcut({stockItemId:'manual'})];await f.sync();assert.equal(f.pickers()[0].props.selected,'offcut:manual');f.close();
+});
+
+test('asynchronous offcut analysis uses the latest selected project and pending reservations',async()=>{
+ let finish;const own=pendingOffcut({jobReference:'Latest project',orderNumber:'BATCH 4',sheetNumber:'1'}),f=fixture({variants:stocks(),offcuts:[offcutStock()],cncPanels:[own],analyse:()=>new Promise(resolve=>{finish=resolve;})});await f.sync();f.selectProfile();const pending=f.upload();await tick();
+ f.draw().find(n=>n.type==='CncProjectPicker').props.onChange('Latest project',{name:'Latest project'});await f.sync();finish({ok:true,json:async()=>({pages:[offcutPage()]})});await pending;await f.sync();assert.equal(f.pickers()[0].props.selected,'offcut:offcut');
+ let second;const changed=fixture({variants:stocks(),offcuts:[offcutStock()],analyse:()=>new Promise(resolve=>{second=resolve;})});await changed.sync();changed.selectProfile();const next=changed.upload();await tick();changed.props.cncPanels=[pendingOffcut()];await changed.sync();second({ok:true,json:async()=>({pages:[offcutPage()]})});await next;await changed.sync();assert.equal(changed.pickers()[0].props.selected,'');changed.close();f.close();
 });
