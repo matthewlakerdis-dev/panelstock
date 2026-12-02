@@ -41,4 +41,4 @@ jobs:
 
       - name: Verify repeated panel and sticker area imports
         working-directory: .
-        run: node --test test/cnc-part-rows.test.cjs test/cnc-part-area-ui.test.cjs test/cnc-sticker-parser.test.cjs test/cnc-sticker-areas.test.cjs
+        run: node --test test/cnc-part-rows.test.cjs test/cnc-part-area-ui.test.cjs test/cnc-sticker-parser.test.cjs test/cnc-sticker-areas.test.cjs test/cnc-sticker-numeric-order.test.cjs

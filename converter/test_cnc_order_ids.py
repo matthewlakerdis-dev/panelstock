@@ -1,8 +1,5 @@
 """Numeric order prefixes and full multi-segment panel IDs in CNC imports."""
-import io
 import unittest
-
-from reportlab.pdfgen import canvas
 
 from cnc_pdf import _order_value, analyse_cnc_pdf
 
@@ -20,44 +17,61 @@ def order_words(lines, *, marker="#", value_first=True):
 
 
 def cnc_pdf(order_lines, sheet_ids):
-    """Draw a small title block and stock outlines; no uploaded file fixture."""
-    output = io.BytesIO()
-    pdf = canvas.Canvas(output, pagesize=(840, 600))
+    """Build real PDF pages using only ASCII objects and standard Helvetica."""
+    streams = []
     for number, ids in enumerate(sheet_ids, 1):
-        pdf.setFont("Helvetica", 12)
+        commands = []
+
+        def text(x, y, value, size=12):
+            escaped = value.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+            commands.append(f"0 0 0 rg BT /F1 {size} Tf 1 0 0 1 {x} {y} Tm ({escaped}) Tj ET")
+
         for label, value, y in (("PROJECT:", "SAMPLE PROJECT", 555),
                                 ("MATERIAL:", "ALPOLIC 4mm NC", 525),
                                 ("FINISH:", "CHAMPAGNE MET", 475),
                                 ("SIZE:", "4000 x 1270 FULL SHEET", 435)):
-            pdf.drawString(20, y, label)
-            pdf.drawString(150, y, value)
-        pdf.drawString(580, 555, "SHEET #")
-        pdf.drawString(730, 555, str(number))
-        pdf.drawString(610, 525, "QTY:")
-        pdf.drawString(730, 525, "1")
-        pdf.drawString(580, 475, "ORDER")
-        pdf.drawString(632, 475, "#")
-        pdf.drawString(580, 435, "SYSTEM:")
-        pdf.drawString(700, 435, "Z TAGS")
+            text(20, y, label)
+            text(150, y, value)
+        text(580, 555, "SHEET #")
+        text(730, 555, str(number))
+        text(610, 525, "QTY:")
+        text(730, 525, "1")
+        text(580, 475, "ORDER")
+        text(632, 475, "#")
+        text(580, 435, "SYSTEM:")
+        text(700, 435, "Z TAGS")
         # Larger wrapped value starts above the label, reproducing reading
         # order where its ORDER token is returned before the label's token.
-        pdf.setFont("Helvetica", 24)
-        for index, text in enumerate(order_lines):
-            pdf.drawString(680, 495 - index * 30, text)
-        pdf.setStrokeColorRGB(0, 0, 0)
-        pdf.rect(100, 200, 400, 127)
-        pdf.setFont("Helvetica", 8 if len(ids) > 3 else 10)
+        for index, value in enumerate(order_lines):
+            text(680, 495 - index * 30, value, 24)
+        commands.append("0 0 0 RG 100 200 400 127 re S")
         cell_width = min(110, 380 / len(ids))
         for index, panel in enumerate(ids):
             x = 110 + index * cell_width
-            pdf.setStrokeColorRGB(1, 0, 0)
-            pdf.rect(x, 210, cell_width - 15, 75)
-            pdf.setFillColorRGB(0, 0, 0)
-            pdf.drawString(x + 6, 245, panel)
-        pdf.drawString(20, 100, "SHEET m2 5.08 PANEL m2 2.28 WASTE 55.12%")
-        pdf.showPage()
-    pdf.save()
-    return output.getvalue()
+            commands.append(f"1 0 0 RG {x} 210 {cell_width - 15} 75 re S")
+            text(x + 6, 245, panel, 8 if len(ids) > 3 else 10)
+        text(20, 100, "SHEET m2 5.08 PANEL m2 2.28 WASTE 55.12%")
+        streams.append("\n".join(commands).encode("ascii"))
+
+    kids = " ".join(f"{4 + 2 * index} 0 R" for index in range(len(streams)))
+    objects = [b"<< /Type /Catalog /Pages 2 0 R >>",
+               f"<< /Type /Pages /Kids [{kids}] /Count {len(streams)} >>".encode("ascii"),
+               b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"]
+    for index, stream in enumerate(streams):
+        objects.append(("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 840 600] "
+                        "/Resources << /Font << /F1 3 0 R >> >> "
+                        f"/Contents {5 + 2 * index} 0 R >>").encode("ascii"))
+        objects.append(b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream")
+    pdf, offsets = bytearray(b"%PDF-1.4\n"), []
+    for index, obj in enumerate(objects, 1):
+        offsets.append(len(pdf))
+        pdf.extend(b"%d 0 obj\n" % index + obj + b"\nendobj\n")
+    xref, size = len(pdf), len(objects) + 1
+    pdf.extend(b"xref\n0 %d\n0000000000 65535 f \n" % size)
+    for offset in offsets:
+        pdf.extend(b"%010d 00000 n \n" % offset)
+    pdf.extend(b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (size, xref))
+    return bytes(pdf)
 
 
 class CncOrderIdsTest(unittest.TestCase):
