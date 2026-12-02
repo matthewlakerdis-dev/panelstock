@@ -663,3 +663,6 @@ body:has(.ws-stock-screen,.ws-receiving-screen) #root header.sticky:has(img[alt=
 
 .ws-material-import-image{grid-column:1/-1;min-width:0}.ws-material-import-image .ws-capral-picker{margin-top:0}
 html:has(.ws-material-import-overlay){overflow-x:hidden}body:has(.ws-material-import-overlay){overflow-x:clip}
+
+/* Panel POs use canonical catalogue materials and reviewed sheet sizes. */
+.ws .ws-po-panel-size{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.ws .ws-po-panel-import .ws-po-import-match{display:flex;flex-direction:column;gap:12px}.ws .ws-po-panel-import .ws-field{margin:0}.ws .ws-po-catalogue-material{margin:0}.ws .ws-po-panel-import .ws-field-hint{margin:0!important}.ws .ws-po-panel-import select,.ws .ws-po-panel-import input{min-width:0;max-width:100%}.ws .ws-po-stock-dialog .ws-po-panel-size{grid-column:1/-1}.ws .ws-po-stock-dialog .ws-po-catalogue-material{grid-column:1/-1}@media(max-width:420px){.ws .ws-po-panel-size{grid-template-columns:1fr}}

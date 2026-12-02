@@ -15,10 +15,10 @@ test('admin creates zero-on-hand stock from a PO without creating an order; retr
  assert.throws(()=>x.post({...body,mutationId:crypto.randomUUID(),restoreEpoch:1}),/restored/);
 });
 test('PO-created sheet stock uses the panel catalogue and only increases on receipt',async()=>{
- const x=setup(),item={sku:'NEW-PANEL',name:'White panel',category:'panels',colour:'White',material:'ACP',thickness:4,width:2400,height:1200};
+ const x=setup();x.store.write('app:catalog',[{id:'new-panel-catalogue',sku:'NEW-PANEL',color:'Blue',material:'ACP',thickness:4}]);const item={catalogId:'new-panel-catalogue',category:'panels',width:2400,height:1200};
  const result=x.post({action:'create_item',item}),id=result.itemId;
  assert.ok(id.startsWith('variant:'));assert.equal(result.items.find(i=>i.id===id).qty,0);assert.equal(x.store.read('app:catalog').length,1);
- assert.throws(()=>x.post({action:'create_item',item}),/already exists/);
+ assert.equal(x.post({action:'create_item',item}).itemId,id);
  x.post({action:'create_item',item:{...item,width:3000}});assert.equal(x.store.read('app:catalog').length,1);
  const o=x.create([{itemId:id,ordered:2}]);await x.upload(o);x.post({action:'publish',orderId:o.id,expectedVersion:x.current(o.id).version});
  x.post({action:'receive',orderId:o.id,expectedVersion:x.current(o.id).version,lines:[{itemId:id,quantity:1}]},worker);
@@ -187,13 +187,13 @@ test('supplier references save atomically with the PO, are audited and do not ch
  assert.equal(workshopView(x.store).poStockReferences,undefined);
  const before=JSON.stringify([...x.docs]);assert.throws(()=>learningSave(x,[learningUpdate()],{reference:'BAD'}),/match changed/);assert.equal(JSON.stringify([...x.docs]),before);
 });
-test('reviewed name and supplier updates support workshop stock and panels without changing identity or quantity',()=>{
+test('reviewed names update workshop stock while panel names remain authoritative without changing identity or quantity',()=>{
  const x=setup();learningSave(x,[learningUpdate({updateDetails:true})]);
  let item=workshopView(x.store).items.find(i=>i.id==='angle');assert.equal(item.name,supplierSource.description);assert.equal(item.supplier,'Supplier');assert.equal(item.sku,'ANG');assert.equal(item.qty,10);assert.equal(item.lengthMm,6000);assert.equal(item.colour,'Black');
  item=workshopView(x.store).items.find(i=>i.id==='variant:panel');const before=x.store.read('app:variants');
  const r=learningSave(x,[learningUpdate({itemId:item.id,source:{sku:'SHEET',description:'Supplier white sheet',unit:'sheets'},updateDetails:true,expectedName:item.name,expectedItemIdentity:JSON.stringify(['acp','white','','','sheets','2400','1200','4','acp'])})],{lines:[{itemId:item.id,ordered:3}]});
- assert.equal(r.items.find(i=>i.id===item.id).name,'Supplier white sheet');assert.deepEqual(x.store.read('app:variants'),before);
- assert.equal(r.orders[0].lines[0].name,'Supplier white sheet');
+ assert.equal(r.items.find(i=>i.id===item.id).name,item.name);assert.deepEqual(x.store.read('app:variants'),before);
+ assert.equal(r.orders[0].lines[0].name,item.name);
 });
 test('invalid or conflicting learned details roll back the PO and stock updates',()=>{
  const x=setup();

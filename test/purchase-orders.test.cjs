@@ -325,10 +325,10 @@ test('linked PO waits for an uncertain save and closed orders cannot be received
  x.states[27]=null;x.render();x.effects[2]();const nodes=x.render();assert.equal(x.states[2],'po');assert.ok(!nodes.some(n=>n.props['aria-label']==='Receive ANG Angle'));assert.equal(x.requests.length,0);
 });
 
-test('purchase orders exclude panel and workshop offcuts from manual and imported stock choices',()=>{
+test('purchase orders use the Panel Catalogue for panels and exclude offcuts from stock choices',()=>{
  const x=harness(true);const items=[{id:'variant:sheet',category:'panels',name:'Milled sheet',sku:'SHEET',unit:'sheets'},...stock,{id:'offcut:piece',category:'offcuts',name:'Milled offcut',sku:'CUT',unit:'sheets'},{id:'workshop-cut',category:'offcuts',name:'Angle offcut',sku:'ANG-CUT',unit:'lengths'}];
- x.states[1]={orders:[],items,restoreEpoch:0};let nodes=x.render();nodes.find(n=>n.children.includes('New purchase order')).props.onClick();nodes=x.render();
- const options=nodes.filter(n=>n.type==='option').map(n=>n.props.value);assert.ok(options.includes('variant:sheet'));assert.ok(options.includes('black'));assert.ok(!options.includes('offcut:piece'));assert.ok(!options.includes('workshop-cut'));
+ x.states[1]={orders:[],items,catalog:[{id:'catalog-mill',sku:'CAT-MILL',color:'Mill Finish',material:'Aluminium',thickness:3}],panelCatalogueOrdering:1,restoreEpoch:0};let nodes=x.render();nodes.find(n=>n.children.includes('New purchase order')).props.onClick();nodes=x.render();
+ const options=nodes.filter(n=>n.type==='option').map(n=>n.props.value);assert.ok(!options.includes('variant:sheet'));assert.ok(options.includes('black'));assert.ok(!options.includes('offcut:piece'));assert.ok(!options.includes('workshop-cut'));assert.ok(nodes.some(n=>n.children.includes('Add panel from catalogue')));
  for(const sku of ['CUT','ANG-CUT']){const result=x.context.window.matchPurchaseOrderLine({sku,description:'offcut'},items);assert.equal(result.itemId,'');assert.ok(!result.candidates.includes('offcut:piece'));assert.ok(!result.candidates.includes('workshop-cut'));}
  assert.equal(x.context.window.matchPurchaseOrderLine({sku:'SHEET'},items).itemId,'variant:sheet');
  nodes.find(n=>n.children.includes('Create stock item')).props.onClick();nodes=x.render();assert.ok(!nodes.some(n=>n.type==='option'&&n.props.value==='offcuts'));
@@ -490,28 +490,25 @@ test('first-time suggestions preserve profile orientation and reject explicit ma
  assert.ok(!detail.reasons.includes('Sheet dimensions match'));
 });
 
-test('Nexvia suggestions show stock specifications and require review before using the original quantity',async()=>{
- const x=harness(true),calls=[];x.states[1]={orders:[],items:[nexviaStock],restoreEpoch:0,stockLearning:true,stockReferences:[]};
+test('Nexvia panel evidence uses catalogue specifications and requires sheet quantity review',async()=>{
+ const x=harness(true),calls=[],catalog=[{id:'catalog-mill',sku:'CAT-AL-3',color:'Mill Finish',material:'Aluminium',thickness:3}],panel={...nexviaStock,catalogId:'catalog-mill'};
+ const view={orders:[],items:[panel],catalog,panelCatalogueOrdering:1,restoreEpoch:0,stockLearning:true,stockReferences:[]};x.states[1]=view;
  x.context.FileReader=class{readAsDataURL(){this.result='data:application/pdf;base64,JVBERi0xLjc=';this.onload();}};
- x.context.PanelStock.apiFetch=async(url,options)=>{calls.push(JSON.parse(options.body));return {ok:true,json:async()=>({reference:'PO7399',supplier:'Aluminium supplier',lines:[nexviaLine]})};};
+ x.context.PanelStock.apiFetch=async(url,options)=>{const body=JSON.parse(options.body);calls.push(body);return {ok:true,json:async()=>requestPath(url).endsWith('/analyse')?{reference:'PO7399',supplier:'Aluminium supplier',lines:[nexviaLine]}:{...view,itemId:panel.id}};};
  let nodes=x.render();nodes.find(n=>n.children.includes('New purchase order')).props.onClick();nodes=x.render();
  assert.ok(nodes.some(n=>n.children.some(c=>typeof c==='string'&&c.includes('Nexvia PO PDF'))));
  await nodes.find(n=>n.type==='input'&&n.props.type==='file').props.onChange({target:{files:[{name:'Nexvia_PO7399.pdf',size:8}],value:''}});nodes=x.render();
- const suggestion=nodes.find(n=>n.props.className==='ws-po-suggestion');assert.ok(suggestion);
- const label=walk(suggestion).map(n=>n.children.filter(c=>typeof c==='string').join(' ')).join(' ');
- assert.ok(label.includes('PS-AL-3'));assert.ok(label.includes('3 mm thick'));assert.ok(label.includes('1200 × 2400 mm'));assert.ok(label.includes('Finish matches'));
+ assert.equal(nodes.find(n=>n.props['aria-label']==='Panel Catalogue for PO line 1').props.value,'catalog-mill');
+ assert.equal(nodes.find(n=>n.props['aria-label']==='Sheet width (mm) for PO line 1').props.value,'2400');assert.equal(nodes.find(n=>n.props['aria-label']==='Sheet height (mm) for PO line 1').props.value,'1200');
+ const selected=nodes.find(n=>String(n.props.className||'').includes('ws-po-catalogue-material')),label=walk(selected).map(n=>n.children.filter(c=>typeof c==='string').join(' ')).join(' ');assert.ok(label.includes('Mill Finish'));assert.ok(label.includes('3 mm'));assert.ok(!label.includes('Warehouse aluminium sheet'));
  assert.equal(nodes.find(n=>n.children.includes('Use reviewed items')).props.disabled,true);
- suggestion.props.onClick();nodes=x.render();
- assert.ok(nodes.some(n=>n.children.some(c=>typeof c==='string'&&c.includes('PO unit is unclear'))));
+ await nodes.find(n=>n.children.includes('Use panel')).props.onClick();nodes=x.render();
+ assert.equal(calls[1].item.catalogId,'catalog-mill');assert.equal(calls[1].item.qty,0);assert.equal(calls[1].item.width,2400);assert.equal(calls[1].item.height,1200);assert.equal(calls[1].item.name,undefined);
+ assert.ok(nodes.some(n=>n.children.some(c=>typeof c==='string'&&c.includes('PO unit is unclear'))));assert.ok(!nodes.some(n=>n.children.includes('Also update stock name and supplier')));
  assert.equal(nodes.find(n=>n.props.className==='ws-po-import-confirm').children[0].props.checked,false);
- nodes.find(n=>n.props.className==='ws-po-import-confirm').children[0].props.onChange({target:{checked:true}});nodes=x.render();
- nodes.find(n=>n.children.includes('Use reviewed items')).props.onClick();nodes=x.render();
- assert.equal(nodes.find(n=>n.props['aria-label']==='Ordered quantity for PS-AL-3').props.value,4);
- assert.equal(x.states[3].stockUpdates[0].source.sku,'100129');assert.equal(x.states[3].stockUpdates[0].updateDetails,false);
- assert.equal(calls.length,1);assert.equal(calls[0].name,'Nexvia_PO7399.pdf');
- // Once the selected mapping is saved, the next upload can recognise this source.
- const ref={key:x.context.window.purchaseOrderStockKey('Aluminium supplier',nexviaLine),supplier:'Aluminium supplier',source:nexviaLine,itemId:nexviaStock.id,itemIdentity:x.context.window.purchaseOrderItemIdentity(nexviaStock)};
- assert.equal(x.context.window.matchPurchaseOrderLine(nexviaLine,[nexviaStock],'Aluminium supplier',[ref]).itemId,nexviaStock.id);
+ nodes.find(n=>n.props.className==='ws-po-import-confirm').children[0].props.onChange({target:{checked:true}});nodes=x.render();nodes.find(n=>n.children.includes('Use reviewed items')).props.onClick();nodes=x.render();
+ assert.equal(nodes.find(n=>n.props['aria-label']==='Ordered quantity for PS-AL-3').props.value,4);assert.equal(x.states[3].stockUpdates[0].source.sku,'100129');assert.equal(x.states[3].stockUpdates[0].updateDetails,false);assert.equal(calls.length,2);assert.equal(calls[0].name,'Nexvia_PO7399.pdf');
+ const ref={key:x.context.window.purchaseOrderStockKey('Aluminium supplier',nexviaLine),supplier:'Aluminium supplier',source:nexviaLine,itemId:nexviaStock.id,itemIdentity:x.context.window.purchaseOrderItemIdentity(nexviaStock)};assert.equal(x.context.window.matchPurchaseOrderLine(nexviaLine,[nexviaStock],'Aluminium supplier',[ref]).itemId,nexviaStock.id);
 });
 
 

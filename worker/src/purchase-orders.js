@@ -1,6 +1,7 @@
 import {requireCondition as check} from './security.js';
 import {workshopView,applyWorkshop} from './workshop-stock.js';
 import {readStocktakeSettings} from './stocktake-settings.js';
+import {resolveCataloguePricing} from './catalogue-costing.js';
 import {poNormal,poSource,stockIdentity,poKey,rememberSupplierStockReference} from './supplier-stock-references.js';
 const empty=()=>({revision:0,items:[],movements:[],metadata:{}});
 const read=(store,deferImages=false)=>deferImages?store.readDeferredWorkshopState(empty()):store.read('workshop-stock',empty());
@@ -18,6 +19,19 @@ const access=(store,actor)=>store.requireTask(actor,'factory.receive');
 const admin=actor=>check(actor.isAdmin,'Administrator access required',403);
 const find=(state,id)=>{const order=(state.purchaseOrders||[]).find(o=>o.id===id);check(order,'Purchase order not found',404);return order;};
 
+const fullPanel=item=>item?.category==='panels'||String(item?.id||'').startsWith('variant:');
+const panelMaterialText=value=>String(value??'').trim().toLowerCase();
+const samePanelMaterial=(item,entry)=>panelMaterialText(item.color||item.colour)===panelMaterialText(entry.color)&&panelMaterialText(item.material)===panelMaterialText(entry.material)&&Number(item.thickness)===Number(entry.thickness);
+const panelName=(entry,width,height)=>[entry.color,entry.material,Number(entry.thickness)+' mm',width+' × '+height+' mm'].join(' · ');
+function cataloguePanel(item,catalog){
+ if(!fullPanel(item))return item;
+ const matches=catalog.filter(entry=>samePanelMaterial(item,entry));
+ if(!matches.length)return item;
+ const entry=matches.find(entry=>entry.id===item.catalogId)||matches[0],canonical={...item,panelCatalogueId:entry.id,catalogueSku:entry.sku||'',color:entry.color,colour:entry.color,material:entry.material,thickness:Number(entry.thickness),name:panelName(entry,item.width,item.height),dimensions:item.width+' × '+item.height+' mm',lengthMm:null,unit:'sheets'};
+ const pricing=resolveCataloguePricing(canonical,catalog);
+ return {...canonical,...(pricing.cost||{costBasis:'catalogue-area',catalogueCost:null,effectiveUnitCost:null}),cataloguePricingStatus:pricing.status};
+}
+
 function learnStock(next,updates,supplier,items,lines,actor,orderId,now){
  check(Array.isArray(updates)&&updates.length<=200,'A PO can update up to 200 supplier stock references');
  const refs=[...(next.poStockReferences||[])],seen=new Map(),names=new Map(),changes=[];
@@ -33,7 +47,7 @@ function learnStock(next,updates,supplier,items,lines,actor,orderId,now){
    changes.push({itemId:item.id,source,previousMatch:prior?.itemId||null});seen.set(key,item.id);
   }
   check(update.updateDetails===undefined||typeof update.updateDetails==='boolean','Invalid stock detail option');
-  if(update.updateDetails){
+  if(update.updateDetails&&!fullPanel(item)){
    const name=text(source.description);check(name,'A PO description is required to update the stock name');
    check(update.expectedName===item.name&&String(update.expectedSupplier||'')===String(item.supplier||''),'Stock details changed. Review the latest stock name and supplier before saving.',409);
    check(!names.has(item.id)||names.get(item.id)===name,'Choose only one PO description for this stock item');
@@ -50,7 +64,7 @@ function learnStock(next,updates,supplier,items,lines,actor,orderId,now){
 function view(store,actor,state,deferImages=false){
  if(state===undefined)state=read(store,deferImages);
  const stock=workshopView(store,state);
- return {ok:true,stockLearning:true,receiptCorrections:true,duplicateReview:true,stockImageRevision:state.revision,stockReferences:actor.isAdmin?(state.poStockReferences||[]):[],orders:(state.purchaseOrders||[]).filter(o=>actor.isAdmin||o.status!=='draft'),items:stock.items,categories:stock.categories,catalog:stock.catalog,restoreEpoch:store.read('restoreEpoch',0)};
+ return {ok:true,stockLearning:true,panelCatalogueOrdering:1,receiptCorrections:true,duplicateReview:true,stockImageRevision:state.revision,stockReferences:actor.isAdmin?(state.poStockReferences||[]):[],orders:(state.purchaseOrders||[]).filter(o=>actor.isAdmin||o.status!=='draft'),items:stock.items.map(item=>cataloguePanel(item,stock.catalog)),categories:stock.categories,catalog:stock.catalog,restoreEpoch:store.read('restoreEpoch',0)};
 }
 function record(store,state,actor,action,detail,transactions=[]){
  const revision=store.read('revision',0)+1;state.revision++;
@@ -73,27 +87,37 @@ export function handlePurchaseOrders(store,method,body,actor,{deferImages=false}
  if(action==='create_item'){
   const input=body.item;check(input&&typeof input==='object'&&!Array.isArray(input),'Enter stock item details');
   check(input.qty===undefined||Number(input.qty)===0,'New PO stock items must start at zero on hand');
-  let state=read(store),itemId,movement;const writes=new Map(),now=new Date().toISOString();
+  let state=read(store),itemId,movement,reused=false,selectedSku='';const writes=new Map(),now=new Date().toISOString();
   if(input.category==='panels'){
-   const normal=v=>text(v).toLowerCase().replace(/\s+/g,' '),sku=text(input.sku,100),color=text(input.colour),material=text(input.material);
-   check(sku&&color&&material&&text(input.name),'Stock code, name, colour and material are required');
-   const dimension=value=>{const n=Number(value);check(Number.isFinite(n)&&n>0&&n<=1e6,'Panel dimensions must be positive millimetres');return n;};
-   const thickness=dimension(input.thickness),width=dimension(input.width),height=dimension(input.height),catalog=store.read('app:catalog',[]),variants=store.read('app:variants',[]);
-   const same=i=>normal(i.sku)===normal(sku)&&normal(i.color)===normal(color)&&normal(i.material)===normal(material)&&Number(i.thickness)===thickness;
-   check(!variants.some(i=>same(i)&&Number(i.width)===width&&Number(i.height)===height),'This panel stock item already exists. Select it from the stock list.',409);
-   let entry=catalog.find(same);
-   if(!entry){entry={id:crypto.randomUUID(),sku,color,material,thickness,width:0,height:0};catalog.push(entry);writes.set('catalog',catalog);}
-   const item={id:crypto.randomUUID(),catalogId:entry.id,sku:entry.sku,color:entry.color,material:entry.material,thickness,width,height,qty:0};
-   variants.push(item);writes.set('variants',variants);itemId='variant:'+item.id;
-   state.metadata[itemId]={name:text(input.name),supplier:text(input.supplier),reorderLevel:0};
-   movement={id:crypto.randomUUID(),itemId,sku:item.sku,action:'create',quantity:0,job:'',reason:'Created from PO entry',user:actor.username,at:now};state.movements.unshift(movement);
+   check(typeof input.catalogId==='string'&&input.catalogId.trim(),'Choose a Panel Catalogue material');
+   const catalog=store.read('app:catalog',[]),matches=catalog.filter(entry=>entry.id===input.catalogId);
+   check(matches.length===1,'Panel Catalogue material is no longer available. Refresh and select it again.',409);
+   const entry=matches[0],dimension=value=>{check((typeof value==='number'||typeof value==='string')&&String(value).trim(),'Panel dimensions must be positive millimetres');const n=Number(value);check(Number.isFinite(n)&&n>0&&n<=1e6,'Panel dimensions must be positive millimetres');return n;};
+   check(typeof entry.color==='string'&&entry.color.trim()&&typeof entry.material==='string'&&entry.material.trim(),'Panel Catalogue material needs a colour and material before it can be ordered',409);
+   const thickness=dimension(entry.thickness),first=dimension(input.width),second=dimension(input.height),width=Math.max(first,second),height=Math.min(first,second),variants=store.read('app:variants',[]);
+   const sameSize=item=>Math.max(Number(item.width),Number(item.height))===width&&Math.min(Number(item.width),Number(item.height))===height;
+   const linked=variants.filter(item=>item.catalogId===entry.id&&sameSize(item));
+   check(linked.every(item=>samePanelMaterial(item,entry)),'Panel stock no longer matches its catalogue material. Review panel stock before ordering.',409);
+   const existing=variants.filter(item=>samePanelMaterial(item,entry)&&sameSize(item));
+   check(existing.length<=1,'Several panel stock entries match this catalogue material and sheet size. Review panel stock before ordering.',409);
+   selectedSku=text(entry.sku,100);
+   if(existing.length){itemId='variant:'+existing[0].id;selectedSku=existing[0].sku||'';reused=true;}
+   else{
+    const usedCodes=new Set([...variants,...catalog].map(item=>poNormal(item.sku)));let sku;
+    for(let attempt=0;attempt<16&&!sku;attempt++){const candidate='AL-'+crypto.randomUUID().replace(/-/g,'').slice(0,6).toUpperCase();if(!usedCodes.has(poNormal(candidate)))sku=candidate;}
+    check(sku,'Could not allocate a panel stock code. Please retry.');
+    const item={id:crypto.randomUUID(),catalogId:entry.id,sku,color:entry.color,material:entry.material,thickness,width,height,qty:0};
+    variants.push(item);writes.set('variants',variants);itemId='variant:'+item.id;
+    state.metadata[itemId]={...(text(entry.supplier)?{supplier:text(entry.supplier)}:{}),reorderLevel:0};
+    movement={id:crypto.randomUUID(),itemId,sku:item.sku,action:'create',quantity:0,job:'',reason:'Prepared Panel Catalogue sheet for PO entry',user:actor.username,at:now};state.movements.unshift(movement);
+   }
   }else{
    const revision=state.revision,result=applyWorkshop(state,{action:'create',item:{...input,qty:0,reorderLevel:0,packSize:input.packSize??1,location:''}},actor,readStocktakeSettings(store));
    state=result.next;state.revision=revision;movement=result.movement;itemId=movement.itemId;movement.reason='Created from PO entry';
   }
   let revision;store.ctx.storage.transactionSync(()=>{
    for(const [field,value] of writes)store.write('app:'+field,value);
-   revision=record(store,state,actor,'create-item',{itemId,sku:movement.sku,quantity:0},[{id:movement.id,type:'workshop',desc:'Created stock item from PO: '+movement.sku,qty:0,user:actor.username,timestamp:now}]);
+   revision=record(store,state,actor,reused?'select-panel':'create-item',{itemId,sku:movement?.sku??selectedSku,quantity:0,...(input.category==='panels'?{catalogId:input.catalogId,reused}: {})},movement?[{id:movement.id,type:'workshop',desc:'Created stock item from PO: '+movement.sku,qty:0,user:actor.username,timestamp:now}]:[]);
    store.write(key,{user:actor.username,payload,itemId});
   });store.broadcastRevision(revision);
   return {status:200,body:{...view(store,actor,state),itemId}};
@@ -125,9 +149,10 @@ export function handlePurchaseOrders(store,method,body,actor,{deferImages=false}
    order.duplicateOverrides=[...(order.duplicateOverrides||[]),duplicateOverride];
   }
   check(Array.isArray(body.lines)&&body.lines.length<=200,'A PO can contain up to 200 items');
-  const items=workshopView(store,next).items,seen=new Set();
+  const stock=workshopView(store,next),items=stock.items.map(item=>cataloguePanel(item,stock.catalog)),seen=new Set();
   const lines=body.lines.map(input=>{
    const item=items.find(i=>i.id===input.itemId);check(item,'Select an existing stock item');
+   if(fullPanel(item)&&Object.hasOwn(input,'expectedPanelIdentity'))check(typeof input.expectedPanelIdentity==='string'&&input.expectedPanelIdentity===stockIdentity(item),'Panel Catalogue material or sheet size changed. Review the panel selection before saving.',409);
    check(!seen.has(item.id),'Each stock item can appear only once on a PO');seen.add(item.id);
    const ordered=quantity(input.ordered);if(item.legacy)check(Number.isInteger(ordered),'Panel quantities must be whole sheets');
    const received=order.lines.find(l=>l.itemId===item.id)?.received||0;check(ordered>=received,'Ordered quantity cannot be below the received quantity for '+item.name,409);

@@ -36,7 +36,7 @@ test('PO save, publish, receive and correction reuse one current state and exact
 
 test('PO item creation responds from committed workshop or panel data without reloading the stock library',()=>{
  const f=fixture(),manual=f.post({action:'create_item',item:{category:'fixings',unit:'each',name:'New bolts',sku:'NEW-BOLT',unitCost:2.5}});assert.equal(manual.items.find(row=>row.id===manual.itemId).qty,0);assert.equal(manual.items.find(row=>row.id===manual.itemId).unitCost,2.5);
- const panel=f.post({action:'create_item',item:{category:'panels',name:'New sheet',sku:'NEW-SHEET',colour:'Blue',material:'ACP',thickness:4,width:2000,height:1000}});assert.equal(panel.items.find(row=>row.id===panel.itemId).qty,0);assert.equal(panel.items.find(row=>row.id===panel.itemId).name,'New sheet');assert.equal(panel.items.find(row=>row.id==='angle-0').image,png);
+ f.store.write('app:catalog',[{id:'blue-catalogue',sku:'NEW-SHEET',color:'Blue',material:'ACP',thickness:4}]);const panel=f.post({action:'create_item',item:{category:'panels',catalogId:'blue-catalogue',width:2000,height:1000}});assert.equal(panel.items.find(row=>row.id===panel.itemId).qty,0);assert.equal(panel.items.find(row=>row.id===panel.itemId).name,'Blue · ACP · 4 mm · 2000 × 1000 mm');assert.equal(panel.items.find(row=>row.id==='angle-0').image,png);
 });
 
 test('PO file completion rereads once after storage and preserves concurrent stock, PO and supplier-reference changes',async t=>{
