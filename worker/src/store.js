@@ -8,6 +8,7 @@ import {previewPanelAreaReset,resetPanelAreas,readPanelAreaResetBackup} from './
 import {qaOrderReset} from './qa-order-reset.js';
 import {panelQaApplies,assertPanelQaResetToken,inspectionResetFields,inspectionHistoryForReset} from './qa-panel-reset.js';
 import {correctCompletedPanelId} from './cnc-panel-id-correction.js';
+import {correctCncOrderProject} from './cnc-order-project-correction.js';
 import {deleteIncorrectCncPanel,assertNoArchivedCncPanelIds} from './cnc-panel-delete.js';
 import {orderIdReupload,stageCncOrderIdAnalysis as stageOrderIdAnalysis} from './cnc-order-id-reupload.js';
 import {importPanelAreas} from './qa-panel-area-import.js';
@@ -999,6 +1000,7 @@ export class InventoryStore extends DurableObject {
       if(path==='/cnc/undo-completion'&&method==='POST')return ok(undoCncCompletion(this,body,actor));
       if(path==='/cnc/stickers/context'&&method==='GET')return ok(cncStickerContext(this,actor));
       if(path==='/cnc/panel-id'&&method==='POST')return ok(correctCompletedPanelId(this,body,actor));
+      if(path==='/cnc/order-project'&&method==='POST')return ok(correctCncOrderProject(this,body,actor));
       if(path==='/cnc/panel-delete'&&method==='POST')return ok(deleteIncorrectCncPanel(this,body,actor));
       if(path==='/cnc/order-id-reupload'&&method==='POST')return ok(orderIdReupload(this,body,actor));
       if(path==='/mutations' && method==='POST') {this.requireMutationTasks(actor,body.changes);return this.mutate(body,actor);}

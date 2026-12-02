@@ -1,0 +1,99 @@
+import {requireCondition as check} from './security.js';
+import {qaProductionSignature,activePanelQaExemption} from './qa-exemptions.js';
+import {capReference,ASSEMBLY_LINK_PREFIX} from './qa-assemblies.js';
+import {matchesSiteOrder} from './site-orders-excel.js';
+
+const normal=value=>String(value??'').trim().replace(/\s+/g,' ').toLowerCase();
+const text=(value,max)=>typeof value==='string'&&value.trim().length>0&&value.length<=max&&!/[\u0000-\u001f\u007f]/.test(value);
+const loadSignature=panels=>JSON.stringify(panels.slice().sort((a,b)=>a.id.localeCompare(b.id)));
+const sameScope=(panel,scope)=>normal(panel.jobReference)===normal(scope.project)&&normal(panel.orderNumber)===normal(scope.orderNumber);
+const fields=new Set(['action','scope','targetProjectId','snapshot','revision','restoreEpoch','reason','mutationId','confirmed']);
+
+function state(store,body){
+ const scope=body.scope;
+ check(scope&&text(scope.project,120)&&text(scope.orderNumber,200),'Choose an existing CNC project and order');
+ const panels=store.read('app:cncPanels',[]),selected=panels.filter(panel=>sameScope(panel,scope)),ids=new Set(selected.map(panel=>panel.id));
+ check(selected.length>0,'This CNC order no longer exists. Refresh the tracker.',404);
+ check(ids.size===selected.length&&selected.every(panel=>text(panel.id,100)&&panels.filter(row=>row.id===panel.id).length===1),'This order has conflicting saved panel identities',409);
+ check(selected.every(panel=>['pending','completed'].includes(panel.status)),'A selected panel is no longer pending or cut',409);
+ check(new Set(selected.map(panel=>panel.projectId).filter(Boolean)).size<=1,'This CNC order contains different project identities. Review them before changing its project.',409);
+ const projects=store.ensureProjectRecords(),target=projects.find(project=>project.id===body.targetProjectId);
+ check(target&&target.active!==false,'Select an active project');
+ check(selected.some(panel=>panel.jobReference!==target.name||panel.projectId!==target.id),'This order already belongs to that project',409);
+ const targetScope={project:target.name,orderNumber:scope.orderNumber};
+ check(!panels.some(panel=>!ids.has(panel.id)&&sameScope(panel,targetScope)),'The destination project already has CNC panels for this order number. Review those records before moving this order.',409);
+ check(!selected.some(panel=>panel.sticker||capReference(panel)||store.read(ASSEMBLY_LINK_PREFIX+panel.id,null)),
+  'This order contains reviewed stickers or panel components. Their project must be corrected together with their assembly review.',409);
+ const records=store.readQaForDispatch(),loads=store.read('panel-dispatch-loads',[]),dispatches=store.read('qa-dispatches',[]),orders=store.read('orders',[]);
+ const linkedLoads=loads.filter(load=>(load.panelIds||[]).some(id=>ids.has(id))||normal(load.project)===normal(scope.project)&&normal(load.orderNumber)===normal(scope.orderNumber));
+ check(linkedLoads.every(load=>load.status==='waiting'&&!(load.legs||[]).length&&Array.isArray(load.panelIds)&&load.panelIds.length>0&&new Set(load.panelIds).size===load.panelIds.length&&load.panelIds.every(id=>ids.has(id))),
+  'An order already sent to powder coating or site, or sharing a load with another order, cannot change project here.',409);
+ const assigned=linkedLoads.flatMap(load=>load.panelIds);
+ check(new Set(assigned).size===assigned.length,'A panel belongs to more than one delivery load. Resolve this before changing project.',409);
+ check(!dispatches.some(dispatch=>(dispatch.lines||[]).some(line=>line.kind==='panel'&&ids.has(line.id))),'This order has dispatch history and cannot change project here.',409);
+ check(!loads.some(load=>!linkedLoads.includes(load)&&normal(load.project)===normal(target.name)&&normal(load.orderNumber)===normal(scope.orderNumber)),
+  'The destination already has a delivery load for this order number',409);
+ const after=selected.map(panel=>({...panel,jobReference:target.name,projectId:target.id}));
+ const sourceOrders=orders.filter(order=>selected.some(panel=>matchesSiteOrder(order,panel)));
+ check(sourceOrders.every(order=>after.some(panel=>matchesSiteOrder(order,panel))),
+  'This move would detach an existing Site Order. Correct that order’s project first.',409);
+ const targetOrders=orders.filter(order=>after.some(panel=>matchesSiteOrder(order,panel)));
+ check(targetOrders.length<=1,'More than one Site Order matches the destination. Resolve the duplicate before moving this order.',409);
+ check(targetOrders.every(order=>String(order.orderType).trim().toLowerCase()==='panels'&&!['dispatched','cancelled'].includes(order.status)&&!(order.receipts||[]).length&&!(order.dispatches||[]).length),
+  'The destination Site Order must be an active Panel order with no dispatch or receipt history',409);
+ const cad=store.orderDrawingProjects().filter(project=>project.drawingProgress&&normal(project.drawingProgress.projectName)===normal(scope.project)&&normal(project.drawingProgress.orderNumber)===normal(scope.orderNumber));
+ check(cad.length===0,'This CNC order has linked CAD drawings. Correct their shared project before moving its CNC records.',409);
+ const relevant=records.filter(record=>ids.has(record.id));
+ check(relevant.every(record=>record.kind==='panel'&&relevant.filter(row=>row.id===record.id).length===1),'This order has conflicting QA identities',409);
+ check(!records.some(record=>(ids.has(record.id)&&[record.replacementId,record.remakeOf].some(id=>id&&!ids.has(id)))||!ids.has(record.id)&&[record.replacementId,record.remakeOf].some(id=>ids.has(id))),
+  'A recut or replacement is linked outside this order. Keep those records together before changing project.',409);
+ const revision=store.read('revision',0),restoreEpoch=store.read('restoreEpoch',0);
+ check(Number.isSafeInteger(revision)&&revision>=0&&revision<Number.MAX_SAFE_INTEGER&&Number.isSafeInteger(restoreEpoch)&&restoreEpoch>=0,'Refresh the current production revision',409);
+ const snapshot=qaProductionSignature({selected,relevant,linkedLoads,target,targetOrders,revision,restoreEpoch});
+ return {scope:{project:selected[0].jobReference,orderNumber:String(selected[0].orderNumber)},panels,selected,ids,after,target,records,loads,linkedLoads,revision,restoreEpoch,snapshot,
+  plan:{scope:{project:selected[0].jobReference,orderNumber:String(selected[0].orderNumber)},target:{id:target.id,name:target.name},snapshot,revision,restoreEpoch,
+   panels:selected.map(panel=>({id:panel.id,reference:panel.panelNumber||'',sheetNumber:panel.sheetNumber||'',status:panel.status,completedAt:panel.completedAt??null,completedBy:panel.completedBy??null,qaStatus:relevant.find(record=>record.id===panel.id)?.status||'awaiting'})),
+   siteOrder:targetOrders[0]?{id:targetOrders[0].id,project:targetOrders[0].project,orderNumber:targetOrders[0].orderNumber}:null}};
+}
+
+export function correctCncOrderProject(store,body,actor){
+ check(actor?.isAdmin===true,'Only administrators can change a CNC order’s project',403);store.requireTask(actor,'factory.cnc');
+ check(body&&['preview','save'].includes(body.action)&&Object.keys(body).every(key=>fields.has(key)),'Choose an existing order and destination project');
+ if(body.action==='preview')return {ok:true,plan:state(store,body).plan};
+ check(body.confirmed===true,'Confirm the destination project for the whole order');
+ check(text(body.reason,1000),'Enter a reason for this correction');
+ check(typeof body.mutationId==='string'&&/^[a-zA-Z0-9-]{16,100}$/.test(body.mutationId),'Start a new project correction');
+ check(typeof body.snapshot==='string'&&/^[a-f0-9]{64}$/.test(body.snapshot)&&Number.isSafeInteger(body.revision)&&Number.isSafeInteger(body.restoreEpoch),'Preview the current order before saving');
+ const reason=body.reason.trim(),fingerprint=JSON.stringify({...body,reason}),receiptKey='cnc-order-project-correction:'+body.mutationId;let changed=false;
+ const result=store.ctx.storage.transactionSync(()=>{
+  check(body.restoreEpoch===store.read('restoreEpoch',0),'A backup was restored. Preview the order again.',409);
+  const receipt=store.read(receiptKey,null);
+  if(receipt){check(receipt.by===actor.username&&receipt.fingerprint===fingerprint,'This request was already used with different details',409);return {...receipt.result,idempotent:true};}
+  const current=state(store,body);
+  check(body.snapshot===current.snapshot&&body.revision===current.revision,'The order, project or QA records changed. Preview the correction again.',409);
+  const now=new Date().toISOString(),before=new Map(current.selected.map(panel=>[panel.id,panel])),after=new Map(current.after.map(panel=>[panel.id,panel]));
+  const nextPanels=current.panels.map(panel=>after.get(panel.id)||panel),rawRecords=store.read('qa-checks',[]);let qaChanged=false;
+  const nextRecords=rawRecords.map(record=>{
+   if(!after.has(record.id))return record;
+   let next=record;
+   if(Object.hasOwn(record,'project')||Object.hasOwn(record,'projectId'))next={...record,...(Object.hasOwn(record,'project')?{project:current.target.name}:{}),...(Object.hasOwn(record,'projectId')?{projectId:current.target.id}:{})};
+   if(activePanelQaExemption(before.get(record.id),record))next={...next,qaExemption:{...record.qaExemption,productionSignature:qaProductionSignature(after.get(record.id))}};
+   else if(activePanelQaExemption(after.get(record.id),record))next={...next,qaExemption:{...record.qaExemption,invalidatedAt:now,invalidatedBy:actor.username,invalidatedByCorrection:body.mutationId,invalidationReason:'Project correction preserves an already-expired QA exemption'}};
+   qaChanged ||= next!==record;return next;
+  });
+  const nextLoads=current.loads.map(load=>{
+   if(!current.linkedLoads.includes(load))return load;
+   const valid=load.productionSignature===loadSignature(load.panelIds.map(id=>before.get(id)));
+   let orderKey;try{orderKey=JSON.parse(load.orderKey);}catch{}
+   return {...load,project:current.target.name,projectId:current.target.id,...(Array.isArray(orderKey)?{orderKey:JSON.stringify([normal(current.target.name),...orderKey.slice(1)])}:{}),...(valid?{productionSignature:loadSignature(load.panelIds.map(id=>after.get(id)))}:{})};
+  });
+  const revision=current.revision+1,summary={scope:current.scope,target:{id:current.target.id,name:current.target.name},panelIds:current.selected.map(panel=>panel.id),reason},result={ok:true,summary,revision};
+  store.write('app:cncPanels',nextPanels);
+  if(qaChanged)store.write('qa-checks',nextRecords);
+  if(current.linkedLoads.length)store.write('panel-dispatch-loads',nextLoads);
+  store.write('app:transactions',[{id:crypto.randomUUID(),type:'cnc',source:'cnc-order-project-correction',user:actor.username,timestamp:now,serverTimestamp:now,qty:'',panelRecordIds:summary.panelIds,reason,desc:`Changed CNC order ${current.scope.orderNumber} project: ${current.scope.project} → ${current.target.name}`},...store.read('app:transactions',[])]);
+  store.write('revision',revision);store.audit(actor.username,'cnc-order-project-corrected',{mutationId:body.mutationId,...summary,revision});
+  store.write(receiptKey,{by:actor.username,at:now,fingerprint,result});changed=true;return result;
+ });
+ if(changed)store.broadcastRevision(result.revision);return result;
+}
