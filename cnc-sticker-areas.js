@@ -94,7 +94,7 @@
     return rows.map(row=>areas.has(row.targetKey)&&!Object.hasOwn(row,'fabricationArea')?{...row,fabricationArea:{method:'manual',areaM2:areas.get(row.targetKey)}}:row);
   }
   function View({React,rows,scope,base,onChange}){
-    const h=React.createElement,[parsed,setParsed]=React.useState(null),[decisions,setDecisions]=React.useState({}),[fileName,setFileName]=React.useState(''),[busy,setBusy]=React.useState(false),[error,setError]=React.useState(''),[message,setMessage]=React.useState(''),[orderConfirmed,setOrderConfirmed]=React.useState(false),[approval,setApproval]=React.useState(null),[detailsOpen,setDetailsOpen]=React.useState(false);
+    const h=React.createElement,[parsed,setParsed]=React.useState(null),[decisions,setDecisions]=React.useState({}),[fileName,setFileName]=React.useState(''),[busy,setBusy]=React.useState(false),[error,setError]=React.useState(''),[message,setMessage]=React.useState(''),[orderConfirmed,setOrderConfirmed]=React.useState(false),[approval,setApproval]=React.useState(null),[detailsOpen,setDetailsOpen]=React.useState(false),[showAllPanels,setShowAllPanels]=React.useState(false);
     const identity=owner(),session=React.useRef({active:true,version:0,busy:false,owner:identity}),latest=React.useRef(null),signature=draftSignature(rows,scope);latest.current={rows,scope,signature};
     const draft=parsed?reviewDrafts(rows,scope,parsed,decisions):null;
     const waiting=parsed?(!text(scope?.project,120)?'Choose a project above to match the printed panel m².':!text(scope?.orderNumber,200)?'Enter the order number to match the printed panel m².':!draft.targets.length?'Add one full main-panel ID and sheet number per scheduling row to match the printed m².':''):'';
@@ -102,7 +102,7 @@
     React.useEffect(()=>{session.current.active=true;return()=>{session.current.active=false;++session.current.version;};},[]);
     React.useEffect(()=>{
       setApproval(null);setOrderConfirmed(false);
-      if(session.current.owner!==identity){++session.current.version;session.current.owner=identity;session.current.busy=false;setParsed(null);setDecisions({});setFileName('');setBusy(false);setError('');setMessage('');setDetailsOpen(false);}
+      if(session.current.owner!==identity){++session.current.version;session.current.owner=identity;session.current.busy=false;setParsed(null);setDecisions({});setFileName('');setBusy(false);setError('');setMessage('');setDetailsOpen(false);setShowAllPanels(false);}
       else if(parsed)setDecisions(reviewDrafts(rows,scope,parsed,{}).suggestions);
     },[signature,identity]);
     const problems=draft&&!waiting?[...draft.issues,...(draft.orderMismatch&&!orderConfirmed?['Confirm the printed order before using these areas.']:[])]:[];
@@ -114,7 +114,7 @@
     async function chooseFile(event){
       const file=event.target.files?.[0];event.target.value='';if(!file||session.current.busy)return;
       const version=++session.current.version,startedOwner=owner(),current=()=>session.current.active&&session.current.version===version&&owner()===startedOwner;
-      session.current.busy=true;setBusy(true);setFileName(file.name);setParsed(null);setDecisions({});setApproval(null);setOrderConfirmed(false);setDetailsOpen(false);setError('');setMessage('Reading panel m²…');onChange({attached:true,ready:false,review:null,areaSuggestions:null});
+      session.current.busy=true;setBusy(true);setFileName(file.name);setParsed(null);setDecisions({});setApproval(null);setOrderConfirmed(false);setDetailsOpen(false);setShowAllPanels(false);setError('');setMessage('Reading panel m²…');onChange({attached:true,ready:false,review:null,areaSuggestions:null});
       try{
         check(typeof root.PanelStockCncStickerParser?.extractAreasPdf==='function','Sticker m² reading is unavailable. Refresh PanelStock and try again.');
         const result=normalizeSource(await root.PanelStockCncStickerParser.extractAreasPdf(file,base,value=>{if(current())setMessage(value);}));
@@ -122,11 +122,15 @@
       }catch(failure){if(current()){setError(failure.message||'The sticker m² could not be read.');setMessage('');}}
       finally{if(current()){session.current.busy=false;setBusy(false);}}
     }
-    function remove(){if(session.current.busy)return;++session.current.version;setParsed(null);setDecisions({});setFileName('');setError('');setMessage('');setApproval(null);setOrderConfirmed(false);setDetailsOpen(false);onChange({attached:false,ready:true,review:null,areaSuggestions:null});}
+    function remove(){if(session.current.busy)return;++session.current.version;setParsed(null);setDecisions({});setFileName('');setError('');setMessage('');setApproval(null);setOrderConfirmed(false);setDetailsOpen(false);setShowAllPanels(false);onChange({attached:false,ready:true,review:null,areaSuggestions:null});}
     function choose(id,value){if(session.current.busy)return;setDecisions(previous=>({...previous,[id]:value}));setApproval(null);}
     function confirm(event){if(!event.target.checked){setApproval(null);return;}if(session.current.busy||waiting||!draft?.ready||draft.orderMismatch&&!orderConfirmed)return;setApproval({signature,owner:identity});}
     const button='rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700',targetName=target=>`Sheet ${target.sheetNumber} · ${target.panelNumber}${target.copyNumber?' · Copy '+target.copyNumber:''}`;
     const ignored=draft?draft.labels.filter(label=>decisions[label.labelId]===OMIT).length:0,matched=draft?.entries.length||0,areasMatched=!!draft?.ready&&!waiting&&(!draft.orderMismatch||orderConfirmed);
+    const validLabels=new Set((draft?.entries||[]).map(entry=>entry.labelId)),claims=new Map();
+    for(const label of draft?.labels||[]){const target=decisions[label.labelId];if(target&&target!==OMIT)claims.set(target,(claims.get(target)||0)+1);}
+    const issueLabels=(draft?.labels||[]).filter(label=>decisions[label.labelId]!==OMIT&&(!validLabels.has(label.labelId)||(claims.get(decisions[label.labelId])||0)>1));
+    const visibleLabels=showAllPanels?draft?.labels||[]:issueLabels;
     const importSummary=draft?`${draft.labels.some(label=>label.copyCount>1)?new Set(draft.labels.map(label=>label.page)).size+' sticker pages':draft.labels.length+' sticker'+(draft.labels.length===1?'':'s')+' read'} · ${matched} panel${matched===1?'':'s'} matched${ignored?` · ${ignored} ignored`:''}${areasMatched?` · ${draft.totalArea.toFixed(3)} m² matched`:''}`:'';
     return h('section',{'aria-label':'Optional sticker m² import',className:'mt-4 rounded-xl border border-slate-300 bg-white p-4'},
       h('h3',{className:'text-base font-semibold text-slate-900'},'Panel m² from stickers (optional)'),
@@ -136,12 +140,15 @@
       message&&!parsed&&h('p',{role:'status',className:'mt-2 text-sm text-slate-700'},message),error&&h('p',{role:'alert',className:'mt-2 text-sm text-red-700'},error),
       draft&&h(React.Fragment,null,
         h('p',{role:'status','aria-label':'Sticker import summary',className:'mt-3 text-sm font-semibold text-slate-800'},importSummary),
-        problems.length>0&&h('p',{role:'status','aria-label':'Sticker match review notice',className:'mt-2 text-sm text-amber-900'},'Review needed. Open View details to check the sticker matches.'),
+        problems.length>0&&h('p',{role:'status','aria-label':'Sticker match review notice',className:'mt-2 text-sm text-amber-900'},'Review needed. Open View details to check the issues.'),
         waiting?h('p',{role:'status','aria-label':'Sticker matching guidance',className:'mt-3 rounded-lg bg-cyan-50 p-3 text-sm text-cyan-900'},waiting):h(React.Fragment,null,
           h('details',{'aria-label':'Sticker match details',open:detailsOpen,onToggle:event=>{if(event.target!==event.currentTarget)return;const open=event.currentTarget.open;setDetailsOpen(current=>current===open?current:open);},className:'mt-3 rounded-lg border border-slate-200 p-3'},
             h('summary',{className:'text-sm font-semibold text-slate-800'},'View details'),
             h('p',{className:'mt-3 text-sm font-semibold text-slate-800'},`Target: ${scope.project||'Choose project'} · Order ${scope.orderNumber||'—'}`),
-            draft.labels.map(label=>{const matches=draft.targets.filter(target=>normal(target.panelNumber)===normal(label.reference)),hint=!matches.length?'No row has this full main-panel ID. Correct the ID in the schedule, or leave this label out.':matches.length>1?'This ID occurs on more than one scheduling row. Choose the exact sheet and physical panel.':'';
+            h('div',{className:'mt-3 flex flex-wrap items-center justify-between gap-2'},
+              h('p',{role:'status','aria-label':'Sticker panel filter summary',className:'text-sm text-slate-600'},showAllPanels?`Showing all ${draft.labels.length} sticker labels.`:issueLabels.length?`Showing ${issueLabels.length} panel${issueLabels.length===1?'':'s'} needing attention.`:'No panel matching issues.'),
+              h('button',{type:'button',disabled:busy,'aria-pressed':showAllPanels,onClick:()=>setShowAllPanels(current=>!current),className:button},showAllPanels?'Show issues only':'Show all panels')),
+            visibleLabels.map(label=>{const matches=draft.targets.filter(target=>normal(target.panelNumber)===normal(label.reference)),selected=decisions[label.labelId],hint=selected===OMIT?'':(claims.get(selected)||0)>1?'This scheduling panel is assigned more than once. Choose one sticker label for each physical panel.':validLabels.has(label.labelId)?'':!matches.length?'No row has this full main-panel ID. Correct the ID in the schedule, or leave this label out.':matches.length>1?'This ID occurs on more than one scheduling row. Choose the exact sheet and physical panel.':'Choose a matching panel, or leave this label out of this schedule.';
               return h('article',{key:label.labelId,className:'mt-3 rounded-lg border border-slate-200 p-3'},
                 h('p',{className:'text-sm font-semibold text-slate-900'},`${label.reference}${label.copyCount?' · Copy '+label.copyNumber+' of '+label.copyCount:''} · ${label.areaM2.toFixed(3)} m²`),
                 h('p',{className:'mt-1 text-xs text-slate-500'},`Sticker page ${label.page}`),
