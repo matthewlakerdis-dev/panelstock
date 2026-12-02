@@ -66,10 +66,22 @@ def _sheet_axis_dimensions(sheet, sheet_width, sheet_height):
 
 
 def _order_value(words):
-    anchors = [w for w in words if w["text"].upper() == "ORDER"]
+    anchors = [w for w in words if re.fullmatch(r"ORDER\s*[#:]?", w["text"], re.I)]
     if not anchors:
         return ""
-    anchor = anchors[0]
+    # A value such as ORDER / 25 can occur earlier in PDF reading order than
+    # the smaller ORDER # label. Prefer its adjacent label punctuation, then
+    # the leftmost label; never use the value's ORDER as the column anchor.
+    def label_anchor(word):
+        centre = (word["top"] + word["bottom"]) / 2
+        marked = word["text"].rstrip().endswith(("#", ":")) or any(
+            other["text"] in ("#", ":")
+            and 0 <= other["x0"] - word["x1"] <= 20
+            and abs((other["top"] + other["bottom"]) / 2 - centre) < 10
+            for other in words)
+        return (not marked, word["x0"], word["top"])
+
+    anchor = min(anchors, key=label_anchor)
     # Wrapped values belong between the neighbouring title-block rows.
     above = [w["bottom"] for w in words if w["text"].upper() == "QTY:"]
     below = [w["top"] for w in words if w["text"].upper() == "SYSTEM:"]
@@ -82,7 +94,11 @@ def _order_value(words):
         if not rows or abs(rows[-1][0]["top"] - word["top"]) > 10:
             rows.append([])
         rows[-1].append(word)
-    return "".join(" ".join(w["text"] for w in sorted(row, key=lambda w: w["x0"])) for row in rows)
+    lines = [" ".join(w["text"] for w in sorted(row, key=lambda w: w["x0"])) for row in rows]
+    # Numeric order values may redundantly print ORDER on a separate line.
+    # Keep leading zeroes and leave alphanumeric/batch order names intact.
+    numeric_order = re.fullmatch(r"ORDER\s*(?:(?:NUMBER|NO\.?)\s*)?[#:]?\s*(\d+)", " ".join(lines), re.I)
+    return numeric_order.group(1) if numeric_order else "".join(lines)
 
 
 def _ocr_panel_ids(page, rect):
