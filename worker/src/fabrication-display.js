@@ -46,7 +46,16 @@ export function labourFigures(budget){
   return {hours,estimatedWages,balance,budgetHours:budget.hourlyWage>0&&budget.labourBudget>0?round(budget.labourBudget/budget.hourlyWage):null,remainingHours:balance!==null?round(Math.max(0,balance)/budget.hourlyWage):null};
 }
 
-export function fabricationSnapshot({projects,settings,panels,qaRecords,areas,directory=[],now=new Date()}){
+export function validateStatisticsDate(value,now=new Date()){
+  check(typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value),'Choose a valid statistics date',422);
+  const date=new Date(value+'T00:00:00Z');
+  check(Number.isFinite(date.getTime())&&date.getUTCFullYear()>0&&date.toISOString().slice(0,10)===value,'Choose a valid statistics date',422);
+  check(value<=day(now),'Choose today or a previous date',422);
+  return value;
+}
+
+export function fabricationSnapshot({projects,settings,panels,qaRecords,areas,directory=[],now=new Date(),date}){
+  const statisticsDate=date===undefined?day(now):validateStatisticsDate(date,now);
   const active=new Map(projects.filter(p=>p.active!==false).map(p=>[p.id,p]));
   const selected=settings.projectIds.map(id=>active.get(id)).filter(Boolean);
   const metrics=new Map(selected.map(p=>[p.id,{cncM2:0,fabricatedM2:0,cncTodayM2:0,fabricatedTodayM2:0,pendingSheets:0,completedSheets:0,unmeasuredCncSheets:0}]));
@@ -56,29 +65,29 @@ export function fabricationSnapshot({projects,settings,panels,qaRecords,areas,di
     for(const alias of aliases){const key=projectKey(alias);names.set(key,names.has(key)&&names.get(key)!==project.id?null:project.id);}
   }
   const unique=[...new Map(panels.filter(p=>p.id).map(p=>[p.id,p])).values()];
-  const exportToday=splitDateTimeForExport(now.toISOString()).date;
-  for(const row of buildCncExcelRows(unique,splitDateTimeForExport)){
+  const splitStatisticsTime=iso=>({...splitDateTimeForExport(iso),date:iso?day(iso):''});
+  for(const row of buildCncExcelRows(unique,splitStatisticsTime)){
     const id=names.get(projectKey(row.Project)),m=metrics.get(id);if(!m)continue;
     if(row.Status!=='Completed'){m.pendingSheets++;continue;}
     const area=Number(row['Panel area (m²)'])||0;
     if(area<=0)m.unmeasuredCncSheets++;
     m.completedSheets++;m.cncM2+=area;
-    if(row['Date completed']===exportToday)m.cncTodayM2+=area;
+    if(row['Date completed']===statisticsDate)m.cncTodayM2+=area;
   }
   const byPanel=new Map(unique.map(p=>[p.id,p]));
   for(const event of fabricationProductionReportRows(unique,qaRecords,areas)){
     const panel=byPanel.get(event.id),id=names.get(projectKey(panel?.jobReference)),m=metrics.get(id);if(!m)continue;
     m.fabricatedM2+=event.areaM2;
-    if(day(event.completedAt)===day(now))m.fabricatedTodayM2+=event.areaM2;
+    if(day(event.completedAt)===statisticsDate)m.fabricatedTodayM2+=event.areaM2;
   }
-  return {ok:true,revision:settings.revision,slideSeconds:settings.slideSeconds,serverTime:now.toISOString(),projects:selected.map(p=>{
+  return {ok:true,revision:settings.revision,slideSeconds:settings.slideSeconds,serverTime:now.toISOString(),statisticsDate,statisticsTimeZone:'Australia/Brisbane',projects:selected.map(p=>{
     const budget={...blank(),...settings.budgets[p.id]},m=metrics.get(p.id);
     return {id:p.id,name:p.name,projectNumber:p.projectNumber||'',metrics:Object.fromEntries(Object.entries(m).map(([key,value])=>[key,round(value)])),budget,labour:labourFigures(budget)};
   })};
 }
 
-function snapshot(store){
-  return fabricationSnapshot({projects:store.ensureProjectRecords(),settings:fabricationSettings(store),panels:store.read('app:cncPanels',[]),qaRecords:store.readQaForDispatch(),areas:readPanelAreas(store),directory:store.read('purchase-request:projects',[])});
+function snapshot(store,date){
+  return fabricationSnapshot({projects:store.ensureProjectRecords(),settings:fabricationSettings(store),panels:store.read('app:cncPanels',[]),qaRecords:store.readQaForDispatch(),areas:readPanelAreas(store),directory:store.read('purchase-request:projects',[]),date});
 }
 
 export function readPublicFabricationDisplay(store,token){
@@ -100,6 +109,11 @@ export function handleFabricationDisplay(store,path,method,body,actor){
     let token=store.read(TOKEN_KEY,'');
     if(!token){token=randomToken();store.ctx.storage.transactionSync(()=>{store.write(TOKEN_KEY,token);store.audit(actor.username,'fabrication-display-share-created');});}
     return {ok:true,token,code:token.slice(0,6)};
+  }
+  if(path==='/fabrication-display/history'){
+    check(method==='POST','Method not allowed',405);
+    const date=validateStatisticsDate(body?.date);
+    return snapshot(store,date);
   }
   if(path==='/fabrication-display/data'){check(method==='GET','Method not allowed',405);return snapshot(store);}
   check(path==='/fabrication-display'&&['GET','POST'].includes(method),'Not found',404);

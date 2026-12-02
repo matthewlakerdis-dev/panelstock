@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import {createHash} from 'node:crypto';
 import {buildFabricationDisplayHtml} from '../src/fabrication-tv-page.js';
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
-import {validateFabricationSettings,fabricationSnapshot,labourFigures,handleFabricationDisplay} from '../src/fabrication-display.js';
+import {validateFabricationSettings,fabricationSnapshot,labourFigures,handleFabricationDisplay,validateStatisticsDate} from '../src/fabrication-display.js';
 
 const fields={scopeM2:100,labourBudget:24000,hourlyWage:45,cncHours:90,fabHours:180,fabHoursAllocated:320,cncDailyTarget:10,fabDailyTarget:8};
 const projects=[{id:'project-one',name:'Example project',active:true},{id:'project-two',name:'Other project',active:true},{id:'inactive',name:'Inactive project',active:false}];
@@ -92,7 +92,12 @@ test('authenticated settings persist across reads and the public TV credential g
   assert.equal((await api('/fabrication-tv/data',{},shared.body.token)).status,405);
   assert.equal((await api('/fabrication-tv/data?token=wrong')).status,404);
   assert.equal((await api('/projects',undefined,shared.body.token)).status,401);
-  const reload=await api('/fabrication-display',undefined,admin);assert.equal(reload.body.settings.budgets[id].hourlyWage,45);assert.equal(reload.body.settings.budgets[id].fabHoursAllocated,320);assert.equal(reload.body.snapshot.projects[0].labour.estimatedWages,12150);
+  assert.equal((await api('/fabrication-display/history',{date:'2026-11-29'},staff)).status,403);
+  assert.equal((await api('/fabrication-display/history',{date:'2026-11-29'})).status,401);
+  assert.equal((await api('/fabrication-display/history',undefined,admin)).status,405);
+  assert.equal((await api('/fabrication-display/history',{date:'2026-02-30'},admin)).status,422);
+  const past=await api('/fabrication-display/history',{date:'2026-11-29'},admin);assert.equal(past.status,200);assert.equal(past.body.statisticsDate,'2026-11-29');assert.equal(past.body.projects[0].labour.estimatedWages,12150);
+  const reload=await api('/fabrication-display',undefined,admin);assert.equal(reload.body.settings.revision,1);assert.equal(reload.body.settings.budgets[id].hourlyWage,45);assert.equal(reload.body.settings.budgets[id].fabHoursAllocated,320);assert.equal(reload.body.snapshot.projects[0].labour.estimatedWages,12150);
   assert.equal((await api('/projects',undefined,admin)).body.projects.length,2);
   const none=await api('/fabrication-display',{...save,expectedRevision:1,projectIds:[]},admin);assert.equal(none.status,200);assert.equal((await api('/fabrication-tv/data?token='+shared.body.token)).body.projects.length,0);
  }finally{await mf.dispose();}
@@ -114,4 +119,21 @@ test('the public TV transport uses the established handler and preserves credent
  assert.equal(response.status,404);assert.equal(response.headers.get('Access-Control-Allow-Origin'),'https://web.panelstockhq.com');
  assert.equal(calls[0][0],'/fabrication-tv/data');assert.equal(calls[0][1],'GET');assert.equal(Object.keys(calls[0][2]).length,0);assert.equal(calls[0][3],'synthetic-invalid');
  assert.equal(Object.hasOwn(store,'readPublicFabricationDisplay'),false);
+});
+
+test('past daily output uses full Brisbane dates while totals and entered labour remain current',()=>{
+ const now=new Date('2026-11-30T01:00:00Z');
+ const before={id:'before-midnight',jobReference:'Example project',orderNumber:'100',sheetNumber:'1',status:'completed',completedAt:'2026-11-29T13:59:59Z',totalPanelArea:2};
+ const after={...before,id:'after-midnight',sheetNumber:'2',completedAt:'2026-11-29T14:00:00Z',totalPanelArea:3};
+ const qaRecords=[before,after].map((p,index)=>({id:p.id,kind:'panel',status:'approved',latest:{status:'approved',checkedAt:p.completedAt,panelArea:{method:'manual',areaM2:index?1.8:1.2}}}));
+ const input={projects,settings:{...initial,projectIds:['project-one'],budgets:{'project-one':fields}},panels:[before,after],qaRecords,areas:{},now};
+ const past=fabricationSnapshot({...input,date:'2026-11-29'}),today=fabricationSnapshot(input);
+ assert.equal(past.statisticsDate,'2026-11-29');assert.equal(past.statisticsTimeZone,'Australia/Brisbane');
+ assert.equal(past.projects[0].metrics.cncTodayM2,2);assert.equal(past.projects[0].metrics.fabricatedTodayM2,1.2);
+ assert.equal(today.statisticsDate,'2026-11-30');assert.equal(today.projects[0].metrics.cncTodayM2,3);assert.equal(today.projects[0].metrics.fabricatedTodayM2,1.8);
+ assert.equal(past.projects[0].metrics.cncM2,5);assert.equal(past.projects[0].labour.estimatedWages,12150);
+ const empty=fabricationSnapshot({...input,date:'2026-11-28'});assert.equal(empty.projects[0].metrics.cncTodayM2,0);assert.equal(empty.projects[0].metrics.fabricatedTodayM2,0);
+ const century=fabricationSnapshot({...input,date:'1926-11-29'});assert.equal(century.projects[0].metrics.cncTodayM2,0);
+ for(const value of ['2026-02-30','2026-11-31','2026-12-01','2026-1-02','bad','',null])assert.throws(()=>validateStatisticsDate(value,now));
+ assert.equal(validateStatisticsDate('2024-02-29',now),'2024-02-29');
 });
