@@ -248,3 +248,48 @@ test('area-only reader expands only the exact main title quantity and rejects co
  assert.match(parseAreaPage(base+'\nBS-6 QTY 3 GROUP TOTAL 4',1).error,/quantity/);
  assert.match(parseAreaPage(base+'\nBS-6 QTY 501 GROUP TOTAL 501',1).error,/quantity/);
 });
+
+test('wrapped numeric panel IDs rejoin only within the labelled title cell',()=>{
+  const base=drawing({reference:'FL-Z4W9-15',area:'0.250',order:'BATCH 4',date:'30-11-26',sides:[]});
+  for(const [wrapped,reference] of [['FL-Z4W9-1\n5','FL-Z4W9-15'],['FL-Z4W9-1\r\n \r\n5','FL-Z4W9-15'],['FL-Z4W9-\n1\n5','FL-Z4W9-15'],['FL-Z4W9-15\na','FL-Z4W9-15a'],['FL-Z4W9-1\n5\nb','FL-Z4W9-15b']]){
+    const text=base.replace('ID:\nFL-Z4W9-15\nDATE:','ID:\n'+wrapped+'\nDATE:');
+    const row=parseAreaPage(text,31);
+    assert.equal(row.error,undefined);assert.equal(row.reference,reference);
+    assert.equal(row.areaM2,.250);assert.equal(row.order,'BATCH 4');assert.equal(row.date,'30-11-26');
+    assert.equal(row.page,31);assert.deepEqual(row.caps,[]);
+    assert.equal(parsePage(text,31).reference,reference);
+    assert.equal(parseAreaPage(text+'\n'+reference+' QTY 3 GROUP TOTAL 3',31).quantity,3);
+  }
+  assert.equal(parseAreaPage(base,31).reference,'FL-Z4W9-15');
+});
+
+test('wrapped-ID repair preserves cap boundaries and never joins distinct IDs or ordinary spaces',()=>{
+  for(const reference of ['FL-Z4W9-1 5','PANEL 15','FL-Z4W9-1\nFL-Z4W9-2','FL-Z4W9-1\nQTY 5','FL-Z4W9-1\n5a\n6','FL-Z4W9-\na']){
+    const row=parseAreaPage(drawing({reference,sides:[]}),1);
+    assert.equal(row.reference,reference.trim().replace(/\s+/g,' '));
+  }
+  for(const side of ['L','R','T','B','X','']){
+    const row=parseAreaPage(drawing({reference:'FL-Z4W9-1\n5\nEP-\n'+side,sides:[]}),1);
+    assert.equal(row.reference,'FL-Z4W9-15 EP-'+side);
+    assert.match(row.error,/not a main-panel area/);
+  }
+});
+
+test('PDF item extraction matches wrapped IDs and blocks wrapped/unwrapped duplicate totals',async()=>{
+  const base=drawing({reference:'FL-Z4W9-15',area:'0.250',sides:[]});
+  const wrapped=base.replace('ID:\nFL-Z4W9-15\nDATE:','ID:\nFL-Z4W9-1\n5\nDATE:');
+  await withReader([wrapped],async(base,state)=>{
+    const {rows}=await extractAreasPdf(file(),base);
+    assert.equal(rows.length,1);assert.equal(rows[0].reference,'FL-Z4W9-15');
+    assert.equal(rows[0].areaM2,.250);assert.equal(rows[0].error,undefined);
+    assert.equal(state.cleaned,1);assert.equal(state.destroyed,1);
+  });
+  await withReader([wrapped,base,drawing({reference:'FL-Z4W9-16',area:'0.250',sides:[]})],async(base)=>{
+    const {rows}=await extractAreasPdf(file(),base);
+    assert.equal(rows[0].reference,rows[1].reference);
+    assert.match(rows[0].error,/more than one page/);assert.match(rows[1].error,/more than one page/);
+    assert.equal(rows[2].reference,'FL-Z4W9-16');assert.equal(rows[2].error,undefined);
+  });
+});
+
+
