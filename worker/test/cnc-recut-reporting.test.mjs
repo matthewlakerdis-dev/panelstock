@@ -51,9 +51,10 @@ test('a fully unusable sheet retains its cut count and full waste with zero usab
 test('a damaged sheet total is never allocated between parts or counted again on legacy children',()=>{
   for(const input of [
     [panel('GOOD',{totalPanelArea:4.2,panelAreaScope:'sheet'}),panel('BAD',{totalPanelArea:4.2,panelAreaScope:'sheet',cncUnusable:{requestId:'request'}})],
-    [panel('aggregate',{panelNumber:'GOOD, BAD',totalPanelArea:4.2,panelAreaScope:'sheet',cncRecutAggregate:{partIds:['GOOD','BAD']}}),panel('GOOD',{totalPanelArea:undefined,panelAreaScope:undefined,cncRecutPartOf:'aggregate'}),panel('BAD',{totalPanelArea:undefined,panelAreaScope:undefined,cncRecutPartOf:'aggregate',cncUnusable:{requestId:'request'}})]
+    [panel('aggregate',{panelNumber:'GOOD, BAD',status:'pending',completedAt:null,totalPanelArea:4.2,panelAreaScope:'sheet',cncRecutAggregate:{partIds:['GOOD','BAD']}}),panel('GOOD',{totalPanelArea:undefined,panelAreaScope:undefined,cncRecutPartOf:'aggregate'}),panel('BAD',{totalPanelArea:undefined,panelAreaScope:undefined,cncRecutPartOf:'aggregate',cncUnusable:{requestId:'request'}})]
   ]){
     const [row]=buildCncExcelRows(input,date);
+    assert.equal(row.Status,'Completed');
     assert.equal(row['Panel IDs'],'GOOD');
     assert.equal(row['Panel area (m²)'],'');
     assert.equal(row.usableAreaIncomplete,true);

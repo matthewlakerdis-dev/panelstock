@@ -28,7 +28,7 @@ export function buildCncExcelRows(panels,splitDateTime) {
     current.panels.push(panel);grouped.set(key,current);
   }
   return [...grouped.values()].map((group,index)=>{
-    const completed=group.panels.every(panel=>panel.status==='completed');
+    const physical=group.panels.filter(panel=>!isCncAggregate(panel)),completed=physical.length>0&&physical.every(panel=>panel.status==='completed');
     let uploadedPanel=group.panels[0]||{},completedPanel=completed?(group.panels[0]||{}):{};
     for(const panel of group.panels) {
       if(String(panel.uploadedAt||'').localeCompare(String(uploadedPanel.uploadedAt||''))<0)uploadedPanel=panel;
