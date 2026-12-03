@@ -1,6 +1,8 @@
 import {requireCondition as check} from './security.js';
 import {qaProductionSignature,activePanelQaExemption} from './qa-exemptions.js';
-import {capReference,ASSEMBLY_LINK_PREFIX} from './qa-assemblies.js';
+import {ASSEMBLY_LINK_PREFIX,ASSEMBLY_LINK_RECEIPT,attestQaAssemblyPanels,qaAssemblyRelation,mainQaAssembly} from './qa-assemblies.js';
+import {readCncStickerContext,cncStickerPhysicalSignature} from './cnc-sticker-review.js';
+import {CNC_PROJECT_PHYSICAL_PREFIX,readCncProjectPhysicalContext} from './cnc-project-physical-context.js';
 import {matchesSiteOrder} from './site-orders-excel.js';
 
 const normal=value=>String(value??'').trim().replace(/\s+/g,' ').toLowerCase();
@@ -22,8 +24,18 @@ function state(store,body){
  check(selected.some(panel=>panel.jobReference!==target.name||panel.projectId!==target.id),'This order already belongs to that project',409);
  const targetScope={project:target.name,orderNumber:scope.orderNumber};
  check(!panels.some(panel=>!ids.has(panel.id)&&sameScope(panel,targetScope)),'The destination project already has CNC panels for this order number. Review those records before moving this order.',409);
- check(!selected.some(panel=>panel.sticker||capReference(panel)||store.read(ASSEMBLY_LINK_PREFIX+panel.id,null)),
-  'This order contains reviewed stickers or panel components. Their project must be corrected together with their assembly review.',409);
+ const assemblyDocuments=new Map(panels.map(panel=>[panel.id,store.read(ASSEMBLY_LINK_PREFIX+panel.id,null)]));
+ check(!panels.some(panel=>!ids.has(panel.id)&&(ids.has(panel.sticker?.mainPanelId)||ids.has(assemblyDocuments.get(panel.id)?.mainPanelId))),
+  'A panel component outside this order points to one of its main panels. Keep the whole assembly together before changing project.',409);
+ const reviewedPanels=attestQaAssemblyPanels(store,structuredClone(panels));
+ for(const panel of selected){
+  const link=assemblyDocuments.get(panel.id);
+  check(!panel.sticker||readCncStickerContext(store,panel,{panels}),`Panel ${panel.panelNumber||panel.id} has an invalid sticker review. Review that assignment before changing project.`,409);
+  check(!link||link.schemaVersion===1&&link.panelId===panel.id&&JSON.stringify(store.read(ASSEMBLY_LINK_RECEIPT+link.id,null)?.link)===JSON.stringify(link),
+   `Panel ${panel.panelNumber||panel.id} has an invalid component review. Review that association before changing project.`,409);
+  const relation=qaAssemblyRelation(reviewedPanels.find(row=>row.id===panel.id),reviewedPanels);
+  check(!relation||relation.linkState==='linked'&&ids.has(relation.mainPanelId),`Panel ${panel.panelNumber||panel.id} needs its main panel in this order before changing project.`,409);
+ }
  const records=store.readQaForDispatch(),loads=store.read('panel-dispatch-loads',[]),dispatches=store.read('qa-dispatches',[]),orders=store.read('orders',[]);
  const linkedLoads=loads.filter(load=>Array.isArray(load.panelIds)&&load.panelIds.some(id=>ids.has(id))||normal(load.project)===normal(scope.project)&&normal(load.orderNumber)===normal(scope.orderNumber));
  const byId=new Map(panels.map(panel=>[panel.id,panel]));
@@ -52,11 +64,23 @@ function state(store,body){
   'A recut or replacement is linked outside this order. Keep those records together before changing project.',409);
  const revision=store.read('revision',0),restoreEpoch=store.read('restoreEpoch',0);
  check(Number.isSafeInteger(revision)&&revision>=0&&revision<Number.MAX_SAFE_INTEGER&&Number.isSafeInteger(restoreEpoch)&&restoreEpoch>=0,'Refresh the current production revision',409);
- const snapshot=qaProductionSignature({selected,relevant,linkedLoads,linkedDispatches,target,targetOrders,revision,restoreEpoch});
- return {scope:{project:selected[0].jobReference,orderNumber:String(selected[0].orderNumber)},panels,selected,ids,after,target,records,loads,linkedLoads,linkedDispatches,revision,restoreEpoch,snapshot,
+ // A sticker receipt can cover hundreds of parts. Snapshot it once rather than
+ // duplicating the full source PDF review for every member of the assembly.
+ const documents=new Map(),include=key=>{if(!documents.has(key))documents.set(key,store.read(key,null));};
+ for(const panel of selected){
+  if(panel.sticker){include('cnc-sticker-review:'+panel.sticker.reviewId);include('cnc-sticker-invalidated:'+panel.sticker.reviewId+':'+panel.id);}
+  include(ASSEMBLY_LINK_PREFIX+panel.id);const link=assemblyDocuments.get(panel.id);if(link)include(ASSEMBLY_LINK_RECEIPT+link.id);
+  include(CNC_PROJECT_PHYSICAL_PREFIX+panel.id);
+ }
+ const reviewDocuments=[...documents].map(([key,value])=>({key,value}));
+ const assemblies=reviewedPanels.filter(panel=>ids.has(panel.id)).map(panel=>mainQaAssembly(panel,reviewedPanels,records)).filter(Boolean);
+ const assemblyReview={stickerParts:selected.filter(panel=>panel.sticker).length,components:selected.filter(panel=>qaAssemblyRelation(reviewedPanels.find(row=>row.id===panel.id),reviewedPanels)).length,mainPanels:assemblies.length};
+ const snapshot=qaProductionSignature({selected,relevant,linkedLoads,linkedDispatches,target,targetOrders,reviewDocuments,assemblies,revision,restoreEpoch});
+ return {scope:{project:selected[0].jobReference,orderNumber:String(selected[0].orderNumber)},panels,selected,ids,after,target,records,loads,linkedLoads,linkedDispatches,reviewDocuments,assemblies,assemblyReview,revision,restoreEpoch,snapshot,
   plan:{scope:{project:selected[0].jobReference,orderNumber:String(selected[0].orderNumber)},target:{id:target.id,name:target.name},snapshot,revision,restoreEpoch,
    panels:selected.map(panel=>({id:panel.id,reference:panel.panelNumber||'',sheetNumber:panel.sheetNumber||'',status:panel.status,completedAt:panel.completedAt??null,completedBy:panel.completedBy??null,qaStatus:relevant.find(record=>record.id===panel.id)?.status||'awaiting'})),
    deliveryHistory:{loads:linkedLoads.map(load=>({id:load.id,status:load.status,deliveries:(load.legs||[]).length,archivedPanels:load.panelIds.filter(id=>!byId.has(id)).length})),legacyDispatches:linkedDispatches.length},
+   assemblyReview,
    siteOrder:targetOrders[0]?{id:targetOrders[0].id,project:targetOrders[0].project,orderNumber:targetOrders[0].orderNumber,status:targetOrders[0].status}:null}};
 }
 
@@ -76,6 +100,10 @@ export function correctCncOrderProject(store,body,actor){
   const current=state(store,body);
   check(body.snapshot===current.snapshot&&body.revision===current.revision,'The order, project or QA records changed. Preview the correction again.',409);
   const now=new Date().toISOString(),before=new Map(current.selected.map(panel=>[panel.id,panel])),after=new Map(current.after.map(panel=>[panel.id,panel]));
+  const physicalContexts=Object.fromEntries(current.selected.map(panel=>{
+   const signature=cncStickerPhysicalSignature(panel),previous=readCncProjectPhysicalContext(store,panel,signature),binding=panel.sticker?store.read('cnc-sticker-review:'+panel.sticker.reviewId,null)?.bindings?.[panel.id]:null;
+   return [panel.id,{schemaVersion:1,correctionId:body.mutationId,panelId:panel.id,by:actor.username,at:now,physicalSignature:cncStickerPhysicalSignature(after.get(panel.id)),assemblyPhysicalSignature:previous?.assemblyPhysicalSignature||signature,...(binding?{stickerReviewId:panel.sticker.reviewId,stickerPhysicalSignature:binding.physicalSignature}:{})}];
+  }));
   const nextPanels=current.panels.map(panel=>after.get(panel.id)||panel),rawRecords=store.read('qa-checks',[]);let qaChanged=false;
   const nextRecords=rawRecords.map(record=>{
    if(!after.has(record.id))return record;
@@ -95,13 +123,17 @@ export function correctCncOrderProject(store,body,actor){
    const correction={id:body.mutationId,by:actor.username,at:now,reason,previousProject:load.project||'',previousProjectId:load.projectId||'',project:current.target.name,projectId:current.target.id};
    return {...load,project:current.target.name,projectId:current.target.id,projectCorrections:[...(load.projectCorrections||[]),correction],...(unsent&&Array.isArray(orderKey)?{orderKey:JSON.stringify([normal(current.target.name),...orderKey.slice(1)])}:{}),...(valid?{productionSignature:loadSignature(load.panelIds.map(id=>after.get(id)))}:{})};
   });
-  const revision=current.revision+1,summary={scope:current.scope,target:{id:current.target.id,name:current.target.name},panelIds:current.selected.map(panel=>panel.id),loadIds:current.linkedLoads.map(load=>load.id),legacyDispatchIds:current.linkedDispatches.map(dispatch=>dispatch.id),reason},result={ok:true,summary,revision};
+  const revision=current.revision+1,summary={scope:current.scope,target:{id:current.target.id,name:current.target.name},panelIds:current.selected.map(panel=>panel.id),loadIds:current.linkedLoads.map(load=>load.id),legacyDispatchIds:current.linkedDispatches.map(dispatch=>dispatch.id),assemblyReview:current.assemblyReview,reason},result={ok:true,summary,revision};
+  store.write(receiptKey,{by:actor.username,at:now,fingerprint,result,originalLoads:current.linkedLoads,originalReviewDocuments:current.reviewDocuments,physicalContexts});
+  for(const [id,context]of Object.entries(physicalContexts))store.write(CNC_PROJECT_PHYSICAL_PREFIX+id,context);
+  const reviewedAfter=attestQaAssemblyPanels(store,structuredClone(nextPanels));
+  for(const assembly of current.assemblies){const panel=reviewedAfter.find(row=>row.id===assembly.snapshot.mainPanelId);check(mainQaAssembly(panel,reviewedAfter,nextRecords)?.signature===assembly.signature,'The assembly review could not be retained. Refresh and review the whole order.',409);}
   store.write('app:cncPanels',nextPanels);
   if(qaChanged)store.write('qa-checks',nextRecords);
   if(current.linkedLoads.length)store.write('panel-dispatch-loads',nextLoads);
   store.write('app:transactions',[{id:crypto.randomUUID(),type:'cnc',source:'cnc-order-project-correction',user:actor.username,timestamp:now,serverTimestamp:now,qty:'',panelRecordIds:summary.panelIds,reason,desc:`Changed CNC order ${current.scope.orderNumber} project: ${current.scope.project} → ${current.target.name}`},...store.read('app:transactions',[])]);
   store.write('revision',revision);store.audit(actor.username,'cnc-order-project-corrected',{mutationId:body.mutationId,...summary,revision});
-  store.write(receiptKey,{by:actor.username,at:now,fingerprint,result,originalLoads:current.linkedLoads});changed=true;return result;
+  changed=true;return result;
  });
  if(changed)store.broadcastRevision(result.revision);return result;
 }

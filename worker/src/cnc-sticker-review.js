@@ -4,6 +4,7 @@ import {normalizeCncInput} from './cnc-input.js';
 import {activePanelQaExemption,qaProductionSignature} from './qa-exemptions.js';
 import {validateCncFabricationAreaMutation} from './cnc-fabrication-area.js';
 import {assertCncPanelDeleteMutation} from './cnc-panel-delete.js';
+import {readCncProjectPhysicalContext} from './cnc-project-physical-context.js';
 
 const control=/[\u0000-\u001f\u007f]/,REVIEW='cnc-sticker-review:',INVALID='cnc-sticker-invalidated:';
 const text=(value,max=200,empty=false)=>typeof value==='string'&&value===value.trim()&&value.length<=max&&(empty||value.length>0)&&!control.test(value);
@@ -26,6 +27,13 @@ export function cncStickerPhysicalSignature(panel){
   return hash(value);
 }
 
+function bindingMatches(store,panel,binding){
+ const physicalSignature=cncStickerPhysicalSignature(panel);
+ if(binding?.physicalSignature===physicalSignature)return true;
+ const context=readCncProjectPhysicalContext(store,panel,physicalSignature);
+ return !!context&&context.stickerReviewId===panel.sticker?.reviewId&&context.stickerPhysicalSignature===binding?.physicalSignature;
+}
+
 export function validateCncStickerMetadata(sticker,panelId){
   check(object(sticker)&&Object.keys(sticker).every(key=>['reviewId','labelId','role','mainPanelId','areaM2'].includes(key)),'Invalid reviewed sticker assignment');
   check(text(sticker.reviewId,100)&&text(sticker.labelId,120)&&text(sticker.mainPanelId,100)&&['main','cap'].includes(sticker.role),'Invalid reviewed sticker identity');
@@ -46,7 +54,7 @@ export function readCncStickerContext(store,panel,{panels,cache=new Map()}={}){
   try{
     const metadata=panel?.sticker;if(!metadata)return null;validateCncStickerMetadata(metadata,panel.id);
     const readReceipt=id=>{if(!cache.has(id))cache.set(id,store.read(REVIEW+id,null));return cache.get(id);},receipt=readReceipt(metadata.reviewId),binding=receipt?.bindings?.[panel.id];
-    if(receipt?.schemaVersion!==1||receipt.reviewId!==metadata.reviewId||!text(receipt.by,100)||!binding||binding.labelId!==metadata.labelId||binding.role!==metadata.role||binding.mainPanelId!==metadata.mainPanelId||metadata.role==='main'&&binding.areaM2!==metadata.areaM2||binding.physicalSignature!==cncStickerPhysicalSignature(panel)||store.read(invalidKey(metadata.reviewId,panel.id),null))return null;
+    if(receipt?.schemaVersion!==1||receipt.reviewId!==metadata.reviewId||!text(receipt.by,100)||!binding||binding.labelId!==metadata.labelId||binding.role!==metadata.role||binding.mainPanelId!==metadata.mainPanelId||metadata.role==='main'&&binding.areaM2!==metadata.areaM2||!bindingMatches(store,panel,binding)||store.read(invalidKey(metadata.reviewId,panel.id),null))return null;
     if(metadata.role==='cap'){
       const candidates=(panels||store.read('app:cncPanels',[])).filter(value=>value.id===metadata.mainPanelId);
       if(candidates.length!==1)return null;const parent=candidates[0];
@@ -153,7 +161,7 @@ export function prepareCncStickerMutation(store,changes,actor,now,mutationId){
     validateCncStickerMetadata(metadata,panel.id);
     const receipt=readReview(metadata.reviewId),binding=receipt?.bindings?.[panel.id],key=invalidKey(metadata.reviewId,panel.id);
     check(receipt?.schemaVersion===1&&receipt.reviewId===metadata.reviewId&&text(receipt.by,100)&&binding&&
-      binding.labelId===metadata.labelId&&binding.role===metadata.role&&binding.mainPanelId===metadata.mainPanelId&&(metadata.role!=='main'||binding.areaM2===metadata.areaM2)&&binding.physicalSignature===cncStickerPhysicalSignature(panel)&&
+      binding.labelId===metadata.labelId&&binding.role===metadata.role&&binding.mainPanelId===metadata.mainPanelId&&(metadata.role!=='main'||binding.areaM2===metadata.areaM2)&&bindingMatches(store,panel,binding)&&
       !invalidated.has(key)&&!store.read(key,null),'This sticker assignment was changed or is no longer trusted. Review it again.',409);
     return {receipt,binding};
   };

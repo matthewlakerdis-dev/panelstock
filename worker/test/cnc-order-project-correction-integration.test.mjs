@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
+import {cncStickerPhysicalSignature,readCncStickerContext} from '../src/cnc-sticker-review.js';
+import {attestQaAssemblyPanels,mainQaAssembly,mainAssemblyCoverage} from '../src/qa-assemblies.js';
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
 
 test('authenticated CNC project correction links the existing cut panel to the correct Site Order without recutting or rewriting evidence',async()=>{
@@ -26,5 +28,26 @@ test('authenticated CNC project correction links the existing cut panel to the c
   assert.deepEqual(await read('app:cncPanels'),[{...panel,jobReference:'Milton Green Hotel',projectId:target.id}]);assert.deepEqual(await read('qa-checks'),[qa]);assert.deepEqual(await read('orders'),orders);assert.equal((await read('app:transactions')).filter(row=>row.source==='cnc-order-project-correction').length,1);assert.equal((await read('app:transactions')).at(-1).id,'original-cut-ledger');
   const movedLoad=(await read('panel-dispatch-loads'))[0];for(const key of ['id','status','panelIds','productionSignature','legs','dispatchRevision','orderKey'])assert.deepEqual(movedLoad[key],historicalLoad[key],key);assert.equal(movedLoad.project,'Milton Green Hotel');assert.equal(movedLoad.projectCorrections.length,1);assert.deepEqual(await read('qa-dispatches'),[legacyDispatch]);
   const progress=(await ok('/panel-progress/orders')).orders.find(row=>row.id===order.id);assert.equal(progress.pieces.length,1);assert.equal(progress.pieces[0].id,panel.id);assert.equal(progress.pieces[0].stages.dispatched,'complete');
+
+  // A legacy reviewed mock-up assembly moves as one order, including its
+  // immutable sticker source and the main inspection's original coverage.
+  const sourceScope={project:'141 Queen Street',orderNumber:'MOCK UP PANELS - REV Q'},mall={id:'queen-mall',name:'141 Queen Street Mall',active:true};
+  await save('projects',[...(await read('projects')),mall]);
+  const reviewId='queen-original-sticker-review',main={id:'queen-main',jobReference:sourceScope.project,orderNumber:sourceScope.orderNumber,panelNumber:'Q1',sheetNumber:'1',sheetWidth:3000,sheetHeight:1200,status:'completed',completedAt:'2026-11-01T00:00:00Z',completedBy:'original-cutter',sticker:{reviewId,labelId:'main-label',role:'main',mainPanelId:'queen-main',areaM2:1.5}},cap={...main,id:'queen-cap',panelNumber:'Q1 EP-L',sheetNumber:'2',sticker:{reviewId,labelId:'cap-label',role:'cap',mainPanelId:'queen-main'}};
+  const sourceReceipt={schemaVersion:1,reviewId,by:'original-reviewer',at:'2026-10-31T00:00:00Z',scope:sourceScope,source:{fileName:'Original mock-up labels.pdf',sha256:'a'.repeat(64),bytes:1234},bindings:Object.fromEntries([main,cap].map(panel=>[panel.id,{...panel.sticker,physicalSignature:cncStickerPhysicalSignature(panel)}]))};
+  await save('app:cncPanels',[main,cap]);await save('cnc-sticker-review:'+reviewId,sourceReceipt);await save('panel-dispatch-loads',[]);await save('qa-dispatches',[]);
+  const memory={'app:cncPanels':[main,cap],['cnc-sticker-review:'+reviewId]:sourceReceipt},store={read:(key,fallback)=>structuredClone(memory[key]??fallback)},beforePanels=attestQaAssemblyPanels(store,structuredClone([main,cap])),originalAssembly=mainQaAssembly(beforePanels[0],beforePanels,[]);
+  const inspection={id:main.id,kind:'panel',status:'approved',latest:{id:'queen-original-qa',status:'approved',checkedAt:'2026-11-02T00:00:00Z',assemblyQa:originalAssembly.snapshot,photo:{id:'original-private-evidence'}},history:[{id:'older-mock-up-inspection'}]};await save('qa-checks',[inspection]);
+  const request={action:'preview',scope:sourceScope,targetProjectId:mall.id},plan=(await ok('/cnc/order-project',request)).plan;
+  assert.equal(plan.assemblyReview.stickerParts,2);assert.equal(plan.assemblyReview.components,1);assert.equal(plan.assemblyReview.mainPanels,1);
+  assert.deepEqual(await read('app:cncPanels'),[main,cap]);assert.deepEqual(await read('cnc-sticker-review:'+reviewId),sourceReceipt);
+  const command={...request,action:'save',snapshot:plan.snapshot,revision:plan.revision,restoreEpoch:plan.restoreEpoch,reason:'Correction from before system upgrade',confirmed:true,mutationId:crypto.randomUUID()};
+  await ok('/cnc/order-project',command);assert.equal((await ok('/cnc/order-project',command)).idempotent,true);
+  const moved=await read('app:cncPanels'),receiptKey='cnc-order-project-correction:'+command.mutationId;
+  assert.ok(moved.every(panel=>panel.jobReference===mall.name&&panel.projectId===mall.id&&panel.completedBy==='original-cutter'));
+  assert.deepEqual(await read('qa-checks'),[inspection]);assert.deepEqual(await read('cnc-sticker-review:'+reviewId),sourceReceipt);
+  for(const panel of moved)memory['cnc-project-physical:'+panel.id]=await read('cnc-project-physical:'+panel.id);memory[receiptKey]=await read(receiptKey);memory['app:cncPanels']=moved;
+  const trusted=attestQaAssemblyPanels(store,moved),assembly=mainQaAssembly(trusted[0],trusted,[inspection]);
+  assert.equal(readCncStickerContext(store,trusted[1],{panels:trusted}).mainPanelId,main.id);assert.equal(assembly.signature,originalAssembly.signature);assert.equal(mainAssemblyCoverage(trusted[0],inspection,assembly).covered,true);
  }finally{await mf.dispose();}
 });
