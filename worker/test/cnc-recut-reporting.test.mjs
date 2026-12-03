@@ -77,6 +77,54 @@ test('project overview shows only usable output and flags partial individual are
   assert.equal(snapshot.projects[0].metrics.fabricatedM2,3);
 });
 
+const todayCut='2026-12-03T20:28:55Z',todayNow=new Date('2026-12-04T02:00:00Z');
+function dailyMetrics(panels,options={}){
+  return fabricationSnapshot({projects:[{id:'project',name:base.jobReference}],settings:{revision:0,slideSeconds:15,projectIds:['project'],budgets:{}},panels,qaRecords:[],areas:{},now:todayNow,...options}).projects[0].metrics;
+}
+function dailyCounts(metrics){
+  return Object.fromEntries(['cncTodayM2','cncTodaySheets','cncTodayUsableParts','cncTodayUnusableParts','unmeasuredCncTodaySheets'].map(key=>[key,metrics[key]]));
+}
+
+test('a quiet date has no cut counts or missing daily area despite earlier completed output',()=>{
+  const input=[panel('earlier',{completedAt:'2026-12-02T20:00:00Z',totalPanelArea:3})],before=structuredClone(input),m=dailyMetrics(input);
+  assert.deepEqual(dailyCounts(m),{cncTodayM2:0,cncTodaySheets:0,cncTodayUsableParts:0,cncTodayUnusableParts:0,unmeasuredCncTodaySheets:0});
+  assert.equal(m.cncM2,3);assert.equal(m.completedSheets,1);assert.deepEqual(input,before);
+});
+
+test('today records three usable cuts and one failed cut even when their shared sheet area cannot be split',()=>{
+  const references=['Z5W8-1','Z5W8-13','Z5W12-1','Z5W12-17'],input=references.map((reference,index)=>panel(reference,{completedAt:todayCut,totalPanelArea:2.65,panelAreaScope:'sheet',...(index===3?{cncUnusable:{requestId:'request'}}:{})}));
+  input.push(panel('aggregate',{completedAt:todayCut,panelNumber:references.join(', '),totalPanelArea:2.65,panelAreaScope:'sheet',cncRecutAggregate:{childIds:references}}));
+  const before=structuredClone(input),m=dailyMetrics([...input,input[0]]);
+  assert.deepEqual(dailyCounts(m),{cncTodayM2:0,cncTodaySheets:1,cncTodayUsableParts:3,cncTodayUnusableParts:1,unmeasuredCncTodaySheets:1});
+  assert.equal(m.completedSheets,1);assert.equal(m.unmeasuredCncSheets,1);assert.equal(input[3].status,'completed');assert.equal(input[3].completedAt,todayCut);assert.deepEqual(input,before);
+});
+
+test('a fully failed cut has known zero usable area and retains its physical part and sheet counts',()=>{
+  const input=[panel('combined-bad',{panelNumber:'BAD-A, BAD-B\nBAD-C',completedAt:todayCut,totalPanelArea:2.65,panelAreaScope:'sheet',cncUnusable:{requestId:'one'}}),panel('fourth-bad',{completedAt:todayCut,totalPanelArea:2.65,panelAreaScope:'sheet',cncUnusable:{requestId:'two'}})],before=structuredClone(input);
+  assert.deepEqual(dailyCounts(dailyMetrics(input)),{cncTodayM2:0,cncTodaySheets:1,cncTodayUsableParts:0,cncTodayUnusableParts:4,unmeasuredCncTodaySheets:0});
+  assert.deepEqual(input,before);
+});
+
+test('daily output preserves a known usable subtotal while identifying its remaining area gap',()=>{
+  const input=[panel('measured',{completedAt:todayCut,totalPanelArea:0.661}),panel('unmeasured',{completedAt:todayCut,totalPanelArea:2.65,panelAreaScope:'sheet'}),panel('failed',{completedAt:todayCut,totalPanelArea:2.65,panelAreaScope:'sheet',cncUnusable:{requestId:'request'}})],before=structuredClone(input);
+  assert.deepEqual(dailyCounts(dailyMetrics(input)),{cncTodayM2:0.66,cncTodaySheets:1,cncTodayUsableParts:2,cncTodayUnusableParts:1,unmeasuredCncTodaySheets:1});
+  assert.deepEqual(input,before);
+});
+
+test('daily cut counts follow selected project aliases without including other projects or pending parts',()=>{
+  const selected={id:'project',name:'141 Queen Street Mall',nexviaProjectPageId:559},directory=[{projectPageId:559,name:'559 - JOB559 - 141 Queen Street Mall'}],alias=' 559 - JOB559 - 141  QUEEN STREET Mall ',input=[panel('own',{jobReference:alias,completedAt:todayCut,totalPanelArea:1.2}),panel('own-failed',{jobReference:alias,completedAt:todayCut,cncUnusable:{requestId:'request'}}),panel('pending',{jobReference:alias,sheetNumber:'2',status:'pending',completedAt:null}),panel('other',{jobReference:'Unselected project',completedAt:todayCut,totalPanelArea:99})],before=structuredClone(input);
+  const m=dailyMetrics(input,{projects:[selected,{id:'other',name:'Unselected project'}],directory});
+  assert.deepEqual(dailyCounts(m),{cncTodayM2:1.2,cncTodaySheets:1,cncTodayUsableParts:1,cncTodayUnusableParts:1,unmeasuredCncTodaySheets:0});
+  assert.equal(m.pendingSheets,1);assert.deepEqual(input,before);
+});
+
+test('selected historical dates use Brisbane midnight for part counts and daily area completeness',()=>{
+  const input=[panel('before-midnight',{panelNumber:'BEFORE-A, BEFORE-B',completedAt:'2026-12-03T13:59:59Z',totalPanelArea:2}),panel('after-midnight',{sheetNumber:'2',completedAt:'2026-12-03T14:00:00Z',totalPanelArea:2.65,panelAreaScope:'sheet'}),panel('after-failed',{sheetNumber:'2',completedAt:'2026-12-03T14:00:00Z',totalPanelArea:2.65,panelAreaScope:'sheet',cncUnusable:{requestId:'request'}})],before=structuredClone(input);
+  assert.deepEqual(dailyCounts(dailyMetrics(input,{date:'2026-12-03'})),{cncTodayM2:2,cncTodaySheets:1,cncTodayUsableParts:2,cncTodayUnusableParts:0,unmeasuredCncTodaySheets:0});
+  assert.deepEqual(dailyCounts(dailyMetrics(input,{date:'2026-12-04'})),{cncTodayM2:0,cncTodaySheets:1,cncTodayUsableParts:1,cncTodayUnusableParts:1,unmeasuredCncTodaySheets:1});
+  assert.equal(dailyMetrics(input,{date:'2026-12-03'}).unmeasuredCncSheets,1,'current totals retain the other date’s area gap');assert.deepEqual(input,before);
+});
+
 test('progress follows one current recut attempt and retains an unresolved damaged part as attention',()=>{
   const original=panel('old',{panelNumber:'P-1',cncUnusable:{requestId:'request'}});
   const before=buildPanelProgress([order],[original],[],[])[0];

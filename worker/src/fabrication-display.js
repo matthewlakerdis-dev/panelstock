@@ -3,6 +3,7 @@ import {buildCncExcelRows} from './cnc-excel.js';
 import {splitDateTimeForExport} from './reports.js';
 import {fabricationProductionReportRows} from './fabrication-production-report.js';
 import {readPanelAreas} from './qa-panel-area.js';
+import {isCncAggregate,isCncUnusable} from './cnc-recut-state.js';
 
 const KEY='fabrication-display';
 const TOKEN_KEY='fabrication-display-token';
@@ -58,7 +59,7 @@ export function fabricationSnapshot({projects,settings,panels,qaRecords,areas,di
   const statisticsDate=date===undefined?day(now):validateStatisticsDate(date,now);
   const active=new Map(projects.filter(p=>p.active!==false).map(p=>[p.id,p]));
   const selected=settings.projectIds.map(id=>active.get(id)).filter(Boolean);
-  const metrics=new Map(selected.map(p=>[p.id,{cncM2:0,fabricatedM2:0,cncTodayM2:0,fabricatedTodayM2:0,pendingSheets:0,completedSheets:0,unmeasuredCncSheets:0}]));
+  const metrics=new Map(selected.map(p=>[p.id,{cncM2:0,fabricatedM2:0,cncTodayM2:0,fabricatedTodayM2:0,pendingSheets:0,completedSheets:0,unmeasuredCncSheets:0,cncTodaySheets:0,cncTodayUsableParts:0,cncTodayUnusableParts:0,unmeasuredCncTodaySheets:0}]));
   const names=new Map();
   for(const project of selected){
     const aliases=[project.name,...directory.filter(row=>project.nexviaProjectPageId&&row.projectPageId===project.nexviaProjectPageId).map(row=>row.name)];
@@ -72,7 +73,16 @@ export function fabricationSnapshot({projects,settings,panels,qaRecords,areas,di
     const area=Number(row['Panel area (m²)'])||0;
     if(area<=0||row.usableAreaIncomplete)m.unmeasuredCncSheets++;
     m.completedSheets++;m.cncM2+=area;
-    if(row['Date completed']===statisticsDate)m.cncTodayM2+=area;
+    if(row['Date completed']===statisticsDate){
+      m.cncTodayM2+=area;m.cncTodaySheets++;
+      if(row.usableAreaIncomplete||area<=0&&String(row['Panel IDs']||'').trim())m.unmeasuredCncTodaySheets++;
+    }
+  }
+  for(const panel of unique){
+    if(isCncAggregate(panel)||panel.status!=='completed'||day(panel.completedAt)!==statisticsDate)continue;
+    const m=metrics.get(names.get(projectKey(panel.jobReference)));if(!m)continue;
+    const count=String(panel.panelNumber||'').split(/[,\r\n]+/).filter(value=>value.trim()).length;
+    m[isCncUnusable(panel)?'cncTodayUnusableParts':'cncTodayUsableParts']+=count;
   }
   const byPanel=new Map(unique.map(p=>[p.id,p]));
   for(const event of fabricationProductionReportRows(unique,qaRecords,areas)){

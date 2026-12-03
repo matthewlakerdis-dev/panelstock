@@ -1601,7 +1601,7 @@ export class InventoryStore extends DurableObject {
     // Project large panel records before RPC; one read supplies a complete report.
     const panels=this.readPublicCnc();
     const selected=scope?panels.filter(panel=>matchesProductionAreaScope(panel.jobReference,panel.orderNumber,scope)):panels;
-    const rows=buildCncExcelRows(selected.map(panel=>({...panel,panelNumber:normalizeCncInput(panel).panelNumber})),splitDateTimeForExport);
+    const rows=buildCncExcelRows(selected.map(panel=>({...panel,panelNumber:normalizeCncInput(panel).panelNumber})),splitDateTimeForExport,panels);
     const result={rows};
     if(includeGates)result.gateRows=this.readPublicGateProduction(scope);
     if(includeFabrication){

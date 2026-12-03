@@ -5,6 +5,8 @@ export const CNC_COLUMNS=['Project','Order No.','Sheet','Length (mm)','Width (mm
 // Keep the connected workbook range aligned with every column in this ordered list.
 
 import {sumCncPanelArea} from './cnc-input.js';
+import {recoverCncRecutUsableArea} from './cnc-recut-area-recovery.js';
+import {qaPanelsById} from './qa-assemblies.js';
 import {isCncUnusable,isCncAggregate,isCncUsable} from './cnc-recut-state.js';
 import {normalizeCncSettings} from './cnc-settings.js';
 import {siteOrdersSheet,SITE_ORDER_COLUMNS,splitSiteOrderRows} from './site-orders-excel.js';
@@ -18,8 +20,10 @@ const fittedWidth=(key,rows)=>Math.min(Math.max(Math.max(String(key).length,...r
 // customHeight. Keep refresh results (including new rows) single-line too.
 const feedRow=cells=>`<tr height="${CNC_DATA_ROW_HEIGHT*4/3}" style="height:${CNC_DATA_ROW_HEIGHT}pt;mso-height-source:userset">${cells}</tr>`;
 
-export function buildCncExcelRows(panels,splitDateTime) {
+export function buildCncExcelRows(panels,splitDateTime,allPanels=panels) {
   const grouped=new Map();
+  // Reuse one current assembly graph across damaged sheets in this read.
+  let recoveryAssemblyGraph;
   for(const panel of panels) {
     const length=Math.max(Number(panel.sheetWidth)||0,Number(panel.sheetHeight)||0);
     const width=Math.min(Number(panel.sheetWidth)||0,Number(panel.sheetHeight)||0);
@@ -42,8 +46,9 @@ export function buildCncExcelRows(panels,splitDateTime) {
     // A shared nesting total cannot be divided between good and damaged parts.
     // Keep the physical sheet and stock history, and report only known good area.
     const areaPanels=partial?usable.filter(panel=>panel.panelAreaScope!=='sheet'):usable;
-    const panelArea=sumCncPanelArea(areaPanels);
-    const incompleteArea=partial&&usable.some(panel=>panel.panelAreaScope==='sheet'||!(Number(panel.totalPanelArea)>0));
+    const recoveredArea=partial?recoverCncRecutUsableArea(group.panels,allPanels,recoveryAssemblyGraph??=qaPanelsById(allPanels)):null;
+    const panelArea=recoveredArea??sumCncPanelArea(areaPanels);
+    const incompleteArea=recoveredArea===null&&partial&&usable.some(panel=>panel.panelAreaScope==='sheet'||!(Number(panel.totalPanelArea)>0));
     const recutNotes=[rejected.length?'Unusable — recut requested: '+rejected.map(panelLabel).filter(Boolean).join(', '):'',incompleteArea?'Usable panel area incomplete; individual areas are required after a partial recut':''].filter(Boolean);
     const savedPanel=completed&&group.panels.find(panel=>panel.offcutOutcome==='confirmed'&&(Array.isArray(panel.savedOffcuts)?panel.savedOffcuts.length:panel.offcutDetails));
     const savedOffcuts=savedPanel?(Array.isArray(savedPanel.savedOffcuts)?savedPanel.savedOffcuts:[savedPanel.offcutDetails]):[];
