@@ -133,7 +133,7 @@ test('Office Script installs only owned QA overlays and gives existing site-stat
  const result=h.run(feed());assert.deepEqual(plain(result),{project:'Example Project',changed:true,panelCount:2,matchedPanelCount:2,approvedPanelCount:1,unknownFeedPanelCount:0,generatedAt:new Date(now).toISOString()});
  assert.deepEqual(businessSnapshot(h),before);assert.ok(h.panels.formats.includes(userRule));
  const qa=h.workbook.getWorksheet(qaSheetName);assert.equal(qa.visibility,'veryHidden');assert.deepEqual(values(qa,'F7:F8'),[['P-1'],['']]);assert.equal(h.workbook.names.length,3);
- for(const sheet of [h.panels,h.elevation]){const rule=sheet.formats.find(value=>value.formula.includes(marker));assert.equal(rule.fill,'#FFA500');assert.equal(rule.font,'#000000');assert.equal(rule.stop,true);assert.match(rule.formula,/_PS_QA_Approved/);assert.match(rule.formula,/COUNTIFS\(_PS_QA_PanelIDs,.*_PS_QA_Blocked,1\)=0/);}
+ for(const sheet of [h.panels,h.elevation]){const rule=sheet.formats.find(value=>value.formula.includes(marker));assert.equal(rule.fill,'#FFC000');assert.equal(rule.font,'#000000');assert.equal(rule.stop,true);assert.match(rule.formula,/_PS_QA_Approved/);assert.match(rule.formula,/COUNTIFS\(_PS_QA_PanelIDs,.*_PS_QA_Blocked,1\)=0/);}
  const formulas=qa.getRange('H7:I8').getTexts();for(const [index,cells]of formulas.entries()){assert.match(cells[0],new RegExp(`PANELS'!A${index+4}`));for(const column of ['L','M','N'])assert.ok(cells[1].includes(`PANELS'!${column}${index+4}<>""`));}
  assert.ok(h.workbook.writes.filter(value=>['values','formulas','clear','numberFormat'].includes(value.kind)).every(value=>value.sheet===qaSheetName));
  assert.deepEqual(h.workbook.writes.filter(value=>value.kind==='calculateRange'),[{kind:'calculateRange',sheet:qaSheetName,address:'H7:I8'}]);
@@ -166,12 +166,17 @@ test('an unchanged snapshot and mapping makes no workbook writes, while missing 
  const h=fixture();h.run(feed());h.workbook.writes=[];assert.equal(h.run(feed()).changed,false);assert.deepEqual(h.workbook.writes,[]);
  h.elevation.formats[0].delete();h.workbook.writes=[];assert.equal(h.run(feed()).changed,true);assert.equal(h.elevation.formats.length,1);
  h.elevation.formats[0].address='F20,F22';h.workbook.writes=[];assert.equal(h.run(feed()).changed,true);assert.equal(h.elevation.formats[0].address,'F20,F21');
- const before=businessSnapshot(h);for(const sheet of [h.panels,h.elevation])for(const rule of sheet.formats.filter(value=>value.formula.includes(marker))){rule.fill='#7030A0';rule.font='#FFFFFF';}
- h.workbook.writes=[];assert.equal(h.run(feed()).changed,true,'existing purple approvals upgrade without a new QA snapshot');assert.deepEqual(businessSnapshot(h),before);
- for(const sheet of [h.panels,h.elevation]){const rule=sheet.formats.find(value=>value.formula.includes(marker));assert.equal(rule.fill,'#FFA500');assert.equal(rule.font,'#000000');}
- h.workbook.writes=[];assert.equal(h.run(feed()).changed,false);assert.deepEqual(h.workbook.writes,[]);
- for(const sheet of [h.panels,h.elevation]){const rule=sheet.formats.find(value=>value.formula.includes(marker));rule.fill='orange';rule.font='black';}
- h.workbook.writes=[];assert.equal(h.run(feed()).changed,false);assert.deepEqual(h.workbook.writes,[]);
+ const before=businessSnapshot(h);
+ for(const [fill,font]of [['#7030A0','#FFFFFF'],['#FFA500','#000000'],['orange','black']]){
+  for(const sheet of [h.panels,h.elevation])for(const rule of sheet.formats.filter(value=>value.formula.includes(marker))){rule.fill=fill;rule.font=font;}
+  h.workbook.writes=[];assert.equal(h.run(feed()).changed,true,`existing ${fill} approvals must match B4 without a new QA snapshot`);assert.deepEqual(businessSnapshot(h),before);
+  for(const sheet of [h.panels,h.elevation]){const rule=sheet.formats.find(value=>value.formula.includes(marker));assert.equal(rule.fill,'#FFC000');assert.equal(rule.font,'#000000');}
+  h.workbook.writes=[];assert.equal(h.run(feed()).changed,false);assert.deepEqual(h.workbook.writes,[]);
+ }
+ for(const fill of ['#ffc000','ffc000']){
+  for(const sheet of [h.panels,h.elevation]){const rule=sheet.formats.find(value=>value.formula.includes(marker));rule.fill=fill;rule.font='black';}
+  h.workbook.writes=[];assert.equal(h.run(feed()).changed,false);assert.deepEqual(h.workbook.writes,[]);
+ }
 });
 
 test('moving mapped labels to another elevation removes old owned rules and retains user formatting',()=>{
