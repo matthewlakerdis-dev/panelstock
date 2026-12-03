@@ -9,7 +9,7 @@ const component=app.slice(start,end),scope={project:'Tower',orderNumber:'001'};
 const pending={id:'pending-record',jobReference:'Tower',orderNumber:'001',sheetNumber:'1',panelNumber:'P-1',status:'pending'},completed={...pending,id:'legacy-cut-record',panelNumber:'P-2',status:'completed',completedAt:null};
 function nodes(value){return Array.isArray(value)?value.flatMap(nodes):value&&typeof value==='object'?[value,...nodes(value.props?.children)]:[];}
 function render(panels,allPanels,handlers={}){
- const context={Map,Set,import_jsx_runtime:{jsx,jsxs:jsx},useState:initial=>[typeof initial==='function'?initial():initial,()=>{}],compareCncOrders:()=>0,CncSheetGroups:'sheets',CncOffcutPrintButton:'labels',CncDeleteGroupButton:'delete'};
+ const context={Map,Set,useEffect:()=>{},import_jsx_runtime:{jsx,jsxs:jsx},useState:initial=>[typeof initial==='function'?initial():initial,()=>{}],compareCncOrders:()=>0,CncSheetGroups:'sheets',CncOffcutPrintButton:'labels',CncDeleteGroupButton:'delete'};
  const CncOrderGroups=vm.runInNewContext(component+';CncOrderGroups',context);
  return nodes(CncOrderGroups({panels,allPanels,query:'filtered order',renderGroup(){},...handlers}));
 }
