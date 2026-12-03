@@ -18,7 +18,7 @@ export const validPowderCoatingWorkingDays=value=>Number.isInteger(value)&&value
 const powderCoatingDays=value=>validPowderCoatingWorkingDays(value)?value:defaultPowderCoatingWorkingDays;
 export const powderPickupDate=(sendDate,days)=>sendDate?leadTimes.minimumDate({days:{powderCoating:powderCoatingDays(days)}},'powderCoating',sendDate):'';
 const configuredPowderCoatingDays=store=>powderCoatingDays(store.read('schedule-settings',{}).powderCoatingWorkingDays);
-const plannedPickupDate=(plan,sendDate)=>plan?.powderPickupDateOverride||(sendDate?powderPickupDate(sendDate,plan?.powderCoatingWorkingDays):'');
+const plannedPickupDate=(plan,sendDate)=>plan&&Object.hasOwn(plan,'powderPickupDateClearedFor')&&plan.powderPickupDateClearedFor===(sendDate||'')?'':plan?.powderPickupDateOverride||(sendDate?powderPickupDate(sendDate,plan?.powderCoatingWorkingDays):'');
 function findOrder(store,id){const order=store.read('orders',[]).find(row=>row.id===id);check(order,'Order request not found',404);return order;}
 function orderInfo(order){return Object.fromEntries(['id','orderNumber','projectId','project','orderType','status','requestedDeliveryDate','requestedDeliveryTime','scheduledDeliveryDate','scheduledDeliveryTime','updatedAt','createdAt'].map(name=>[name,order[name]??'']));}
 function storedPlan(store,id){return store.read(key(id),null);}
@@ -42,7 +42,7 @@ export function productionPlanStages(order,coating){
 }
 // Return every stage key so cached clients can still read their expected rows.
 function projectedStages(value,definitions){const allowed=new Set(definitions.map(([name])=>name));return Object.fromEntries(PLAN_STAGES.map(([name])=>{const row=value?.stages?.[name];return [name,allowed.has(name)?{date:row?.date||'',notApplicable:row?.notApplicable===true,notes:row?.notes||'',assignedUsername:''}:{date:'',notApplicable:true,notes:'',assignedUsername:''}];}));}
-function publicPlan(value,definitions){const stages=projectedStages(value,definitions);return {revision:value?.revision||0,stages,panelCoating:value?.panelCoating||'required',fabricationCoating:value?.fabricationCoating||'not_required',powderCoatingWorkingDays:powderCoatingDays(value?.powderCoatingWorkingDays),...(value?.powderPickupDateOverride&&!stages.powderCoating.notApplicable&&{powderPickupDateOverride:value.powderPickupDateOverride}),powderPickupDate:stages.powderCoating.notApplicable?"":plannedPickupDate(value,stages.powderCoating.date),createdAt:value?.createdAt||'',createdBy:value?.createdBy||'',updatedAt:value?.updatedAt||'',updatedBy:value?.updatedBy||''};}
+function publicPlan(value,definitions){const stages=projectedStages(value,definitions);return {revision:value?.revision||0,stages,panelCoating:value?.panelCoating||'required',fabricationCoating:value?.fabricationCoating||'not_required',powderCoatingWorkingDays:powderCoatingDays(value?.powderCoatingWorkingDays),...(value&&Object.hasOwn(value,'powderPickupDateClearedFor')&&!stages.powderCoating.notApplicable&&{powderPickupDateClearedFor:value.powderPickupDateClearedFor}),...(value?.powderPickupDateOverride&&!stages.powderCoating.notApplicable&&{powderPickupDateOverride:value.powderPickupDateOverride}),powderPickupDate:stages.powderCoating.notApplicable?"":plannedPickupDate(value,stages.powderCoating.date),createdAt:value?.createdAt||'',createdBy:value?.createdBy||'',updatedAt:value?.updatedAt||'',updatedBy:value?.updatedBy||''};}
 export function getProductionPlan(store,id,actor){
  store.requireTask(actor,'site.orders.view');const order=findOrder(store,id),saved=storedPlan(store,id),context=coatingContext(store),coating=coatingFor(order,saved,context),stageDefinitions=productionPlanStages(order,coating);
  return {ok:true,order:orderInfo(order),plan:publicPlan(saved,stageDefinitions),summary:productionPlanSummary(order,saved,context),configuredPowderCoatingWorkingDays:configuredPowderCoatingDays(store),stageDefinitions,coating,canEdit:editable(actor)&&!closed(order),canScheduleDelivery:actor.isAdmin===true&&!closed(order),people:[]};
@@ -96,7 +96,7 @@ export function saveProductionPlan(store,id,body,actor){
  const powderCoatingWorkingDays=allowed.has('powderCoating')?configuredPowderCoatingDays(store):powderCoatingDays(previous?.powderCoatingWorkingDays);
  const sameStages=previous&&powderCoatingWorkingDays===powderCoatingDays(previous.powderCoatingWorkingDays)&&JSON.stringify(stages)===JSON.stringify(previousStages)&&panelCoating===(previous.panelCoating||'required')&&fabricationCoating===(previous.fabricationCoating||'not_required');
  const now=new Date(Math.max(Date.now(),Date.parse(previous?.updatedAt||'')+1||0)).toISOString();
- const plan={version:2,panelCoating,fabricationCoating,powderCoatingWorkingDays,...(previous?.powderPickupDateOverride&&allowed.has("powderCoating")&&!stages.powderCoating.notApplicable&&{powderPickupDateOverride:previous.powderPickupDateOverride}),revision:(previous?.revision||0)+1,stages,createdAt:previous?.createdAt||now,createdBy:previous?.createdBy||actor.username,updatedAt:now,updatedBy:actor.username,mutations:[...(previous?.mutations||[]),{id:body.mutationId,fingerprint}].slice(-20)};
+ const plan={version:2,panelCoating,fabricationCoating,powderCoatingWorkingDays,...(previous&&Object.hasOwn(previous,'powderPickupDateClearedFor')&&previous.powderPickupDateClearedFor===stages.powderCoating.date&&allowed.has('powderCoating')&&!stages.powderCoating.notApplicable&&{powderPickupDateClearedFor:previous.powderPickupDateClearedFor}),...(previous?.powderPickupDateOverride&&allowed.has("powderCoating")&&!stages.powderCoating.notApplicable&&{powderPickupDateOverride:previous.powderPickupDateOverride}),revision:(previous?.revision||0)+1,stages,createdAt:previous?.createdAt||now,createdBy:previous?.createdBy||actor.username,updatedAt:now,updatedBy:actor.username,mutations:[...(previous?.mutations||[]),{id:body.mutationId,fingerprint}].slice(-20)};
  const syncBookings=(current=order)=>syncProductionBookings(store,current,productionPlanDates(current,plan,coatingContext(store)),actor,now);
  const persistPlan=()=>{store.write(key(id),plan);const ids=store.read('production-plan-index',[]);if(!ids.includes(id))store.write('production-plan-index',[...ids,id]);store.audit(actor.username,'order-production-plan-updated',{orderId:id,revision:plan.revision,stages:Object.fromEntries(PLAN_STAGES.map(([name])=>[name,{date:stages[name].date,notApplicable:stages[name].notApplicable}])),powderPickupDate:plannedPickupDate(plan,stages.powderCoating.date)});};
  if(sameStages&&!deliveryChanged){
@@ -159,9 +159,10 @@ export function updateProductionPlanFromBooking(store,previous,entry,actor){
  check(dates.some(row=>row.stage===stage),'This task is no longer in the production plan. Reload the schedule',409);
  const now=new Date(Math.max(Date.now(),Date.parse(saved.updatedAt||'')+1||0)).toISOString();
  const plan={...saved,stages:structuredClone(saved.stages),revision:(saved.revision||0)+1,updatedAt:now,updatedBy:actor.username};
- if(stage==='powderPickup')plan.powderPickupDateOverride=entry.date;
+ if(stage==='powderPickup'){plan.powderPickupDateOverride=entry.date;delete plan.powderPickupDateClearedFor;}
  else if(stage!=='siteDelivery'){
   plan.stages[stage]={...plan.stages[stage],date:entry.date};
+  if(stage==='powderCoating'&&plan.powderPickupDateClearedFor!==entry.date)delete plan.powderPickupDateClearedFor;
  }
  const persist=current=>{
   store.write(key(order.id),plan);
@@ -180,6 +181,7 @@ export function syncProductionPlanFromSchedule(store,entry,actor){
  store.requireTask(actor,stage==='cnc'?'schedule.cnc.manage':'schedule.manage');
  const order=findOrder(store,entry.orderId);check(!closed(order),'Dispatched or cancelled orders cannot be replanned',409);
  const saved=storedPlan(store,order.id),context=coatingContext(store),seed={...saved};
+ if(stage==='powderPickup'||stage==='powderCoating'&&seed.powderPickupDateClearedFor!==entry.date)delete seed.powderPickupDateClearedFor;
  if(stage==='powderCoating'||stage==='powderPickup'){
   if(normalized(order.orderType)==='fabrication')seed.fabricationCoating='required';
   else if(normalized(order.orderType)==='panels')seed.panelCoating='required';
@@ -206,4 +208,34 @@ export function syncProductionPlanFromSchedule(store,entry,actor){
   if(!result.ok)conflict(result.error,'ORDER_CONFLICT');
  }else persist(order);
  return true;
+}
+
+export function removeProductionPlanBookingDate(store,entry,actor){
+ const stage=productionStageForEntry(entry);if(!stage)return {updated:false};
+ const order=store.read('orders',[]).find(row=>row.id===entry.orderId),saved=storedPlan(store,entry.orderId);
+ if(!order||!saved||closed(order))return {updated:false};
+ store.requireTask(actor,!entry.productionPlanStage&&stage==='cnc'?'schedule.cnc.manage':'schedule.manage');
+ const dates=productionPlanDates(order,saved),currentDate=dates.find(row=>row.stage===stage)?.date||'';
+ if(!currentDate||currentDate!==entry.date)return {updated:false};
+ const entries=store.read('schedule',[]),remaining=entries.filter(row=>row.id!==entry.id&&row.orderId===entry.orderId&&row.status!=='cancelled'&&leadTimes.dateValue(row.date)&&productionStageForEntry(row)===stage);
+ if(remaining.some(row=>row.date===currentDate))return {updated:false};
+ const latest=rows=>rows.slice().sort((a,b)=>String(b.updatedAt||b.createdAt||b.date).localeCompare(String(a.updatedAt||a.createdAt||a.date))||String(a.id).localeCompare(String(b.id)))[0];
+ const date=latest(remaining)?.date||'',now=new Date(Math.max(Date.now(),Date.parse(saved.updatedAt||'')+1||0)).toISOString(),plan={...saved,stages:structuredClone(saved.stages),revision:(saved.revision||0)+1,updatedAt:now,updatedBy:actor.username};
+ if(stage==='powderPickup'){
+  if(date){plan.powderPickupDateOverride=date;delete plan.powderPickupDateClearedFor;}
+  else{delete plan.powderPickupDateOverride;plan.powderPickupDateClearedFor=plan.stages.powderCoating?.date||'';}
+ }else if(stage!=='siteDelivery'){
+  plan.stages[stage]={...plan.stages[stage],date};
+  if(stage==='powderCoating'&&plan.powderPickupDateClearedFor!==date)delete plan.powderPickupDateClearedFor;
+  if(stage==='powderCoating'&&!plan.powderPickupDateOverride){
+   const pickups=entries.filter(row=>row.orderId===entry.orderId&&row.status!=='cancelled'&&leadTimes.dateValue(row.date)&&productionStageForEntry(row)==='powderPickup'),plannedPickup=dates.find(row=>row.stage==='powderPickup')?.date;
+   const pickup=pickups.find(row=>row.date===plannedPickup)||latest(pickups);if(pickup){plan.powderPickupDateOverride=pickup.date;delete plan.powderPickupDateClearedFor;}
+  }
+ }
+ const persist=()=>{store.write(key(order.id),plan);store.audit(actor.username,'order-production-plan-booking-deleted',{orderId:order.id,scheduleId:entry.id,stage,previousDate:currentDate,date,revision:plan.revision});};
+ if(stage==='siteDelivery'){
+  const result=scheduleOrderDelivery(store,order.id,{expectedUpdatedAt:stamp(order),scheduledDeliveryDate:date,scheduledDeliveryTime:date?order.scheduledDeliveryTime||'':''},actor,persist,{productionBooking:true});
+  if(!result.ok)conflict(result.error,'ORDER_CONFLICT');
+ }else persist();
+ return {updated:true,cleared:!date,date};
 }

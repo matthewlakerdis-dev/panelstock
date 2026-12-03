@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {syncProductionPlanFromSchedule,updateProductionPlanFromBooking,PLAN_STAGES,powderPickupDate,getProductionPlan,saveProductionPlan,productionPlanSchedule,removeProductionPlan,productionPlanDates,productionPlanSummaries} from '../src/order-production-plan.js';
+import {removeProductionPlanBookingDate,syncProductionPlanFromSchedule,updateProductionPlanFromBooking,PLAN_STAGES,powderPickupDate,getProductionPlan,saveProductionPlan,productionPlanSchedule,removeProductionPlan,productionPlanDates,productionPlanSummaries} from '../src/order-production-plan.js';
 
 const admin={username:'admin',isAdmin:true},manager={username:'manager',isAdmin:false,tasks:{'schedule.manage':true,'site.orders.view':true}},viewer={username:'viewer',tasks:{'site.orders.view':true,'schedule.view':true}};
 const order={id:'order',orderNumber:'3',project:'Synthetic project',projectId:'project',orderType:'Panels',status:'submitted',requestedBy:'requester',requestedDeliveryDate:'2026-11-30',scheduledDeliveryDate:'',scheduledDeliveryTime:'',items:[{quantity:2,description:'PANELS'}],manualDrawing:{drawn:false},updatedAt:'2026-11-19T00:00:00Z'};
@@ -174,4 +174,24 @@ test('booking one manual task does not fill unrelated automatic stage slots',()=
  const entry={id:'manual-cnc',orderId:'order',scheduleType:'cnc',date:'2026-12-08',assignedUsername:'manager',status:'planned'};
  f.store.ctx.storage.transactionSync(()=>{f.store.write('schedule',[entry]);syncProductionPlanFromSchedule(f.store,entry,admin);});
  assert.equal(f.store.read('schedule').length,1);assert.equal(f.store.read('schedule')[0].id,entry.id);assert.equal(getProductionPlan(f.store,'order',admin).plan.stages.fabrication.date,'2026-12-07');
+});
+
+test('a failed plan-date clear rolls back the schedule deletion too',()=>{
+ const f=bookedPlan(),entry=f.store.read('schedule').find(row=>row.productionPlanStage==='fabrication'),before=f.store.read('schedule'),plan=f.store.read('production-plan:order');f.store.fail='production-plan:order';
+ assert.throws(()=>f.store.ctx.storage.transactionSync(()=>{f.store.write('schedule',before.filter(row=>row.id!==entry.id));removeProductionPlanBookingDate(f.store,entry,manager);}),/Storage failed/);
+ assert.deepEqual(f.store.read('schedule'),before);assert.deepEqual(f.store.read('production-plan:order'),plan);
+});
+test('a CNC-only scheduler can clear the date of their manual CNC booking',()=>{
+ const f=fixture(),body=f.body();body.stages.cnc.date='2026-12-08';saveProductionPlan(f.store,'order',body,admin);
+ const entry={id:'manual-cnc',orderId:'order',scheduleType:'cnc',date:'2026-12-08',assignedUsername:'operator',status:'planned'},operator={username:'operator',tasks:{'schedule.cnc.manage':true}};
+ f.store.write('schedule',[entry]);f.store.ctx.storage.transactionSync(()=>{f.store.write('schedule',[]);assert.equal(removeProductionPlanBookingDate(f.store,entry,operator).cleared,true);});
+ assert.equal(getProductionPlan(f.store,'order',admin).plan.stages.cnc.date,'');
+});
+
+test('replanning a generated send task resets an old deleted-pickup date suppression',()=>{
+ const f=bookedPlan(),pickup=f.store.read('schedule').find(row=>row.productionPlanStage==='powderPickup');
+ f.store.ctx.storage.transactionSync(()=>{f.store.write('schedule',f.store.read('schedule').filter(row=>row.id!==pickup.id));removeProductionPlanBookingDate(f.store,pickup,manager);});
+ assert.equal(getProductionPlan(f.store,'order',admin).plan.powderPickupDate,'');
+ moveBooking(f,'powderCoating','2026-11-26');assert.equal(getProductionPlan(f.store,'order',admin).plan.powderPickupDate,powderPickupDate('2026-11-26'));
+ moveBooking(f,'powderCoating','2026-11-25');assert.equal(getProductionPlan(f.store,'order',admin).plan.powderPickupDate,powderPickupDate('2026-11-25'));
 });
