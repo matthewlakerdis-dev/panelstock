@@ -17,7 +17,7 @@ async function originalJson(){
  const result={};for(const key of protectedKeys){const rows=await storage.exec('SELECT part,value FROM documents WHERE key=? ORDER BY part',key);result[key]=rows.map(({part,value})=>({part,value}));}return result;
 }
 const brisbaneDate=iso=>{const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Australia/Brisbane',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(iso)).map(part=>[part.type,part.value]));return parts.year+'-'+parts.month+'-'+parts.day;};
-async function daily(date){const response=await api('/fabrication-display/history',{date});assert.equal(response.status,200,JSON.stringify(response.body));assert.equal(response.body.statisticsDate,date);assert.equal(response.body.statisticsTimeZone,'Australia/Brisbane');return response.body.projects.find(project=>project.id===projectId).metrics;}
+async function daily(date){const response=await api('/fabrication-display/history',{date});assert.equal(response.status,200,JSON.stringify(response.body));assert.equal(response.body.statisticsDate,date);assert.equal(response.body.statisticsTimeZone,'Australia/Brisbane');assert.equal(response.body.cncAreaBasis,'completed-sheets');return response.body.projects.find(project=>project.id===projectId).metrics;}
 function counts(metrics){return Object.fromEntries(['cncTodayM2','cncTodaySheets','cncTodayUsableParts','cncTodayUnusableParts','unmeasuredCncTodaySheets'].map(key=>[key,metrics[key]]));}
 async function qaState(){const response=await api('/qa/queue');assert.equal(response.status,200,JSON.stringify(response.body));return response.body.items.map(item=>({id:item.id,status:item.status,qaResolved:item.qaResolved,qaBlocker:item.qaBlocker,qaStandaloneRequired:item.qaStandaloneRequired,panelArea:item.panelArea})).sort((a,b)=>a.id.localeCompare(b.id));}
 
@@ -33,7 +33,7 @@ before(async()=>{
 });
 after(async()=>{await mf?.dispose();});
 
-test('authenticated area review restores daily usable m² without rewriting cutting, stock, QA or dispatch records',async()=>{
+test('authenticated area review preserves full-sheet CNC totals without rewriting cutting, stock, QA or dispatch records',async()=>{
  const cutAt=new Date().toISOString(),date=brisbaneDate(cutAt),panels=references.map((panelNumber,index)=>({id:'area-part-'+index,panelNumber,copyNumber:1,jobReference:projectName,orderNumber:'BATCH 5',sheetNumber:'4',stockItemType:'variant',stockItemId:'area-stock',stockSku:'AL-AREA',sheetWidth:4000,sheetHeight:1575,totalPanelArea:2.65,panelAreaScope:'sheet',status:'completed',uploadedAt:cutAt,uploadedBy:'drafter',completedAt:cutAt,completedBy:'cutter',cncStockConsumed:{transactionId:'original-stock-movement',at:cutAt,by:'cutter'},...(index===3?{cncUnusable:{requestId:'original-recut',at:cutAt,by:'cutter',reason:'Unusable during routing'}}:{})}));
  const values={
   'app:cncPanels':panels,'app:variants':[{id:'area-stock',sku:'AL-AREA',color:'Medium Bronze',material:'Proclad',thickness:3,width:4000,height:1575,qty:7}],
@@ -46,7 +46,7 @@ test('authenticated area review restores daily usable m² without rewriting cutt
  };
  for(const[key,value]of Object.entries(values))await write(key,value);
  const original=await originalJson(),qaBefore=await qaState();assert.ok(qaBefore.some(item=>item.id==='area-part-0'));assert.equal(qaBefore.some(item=>item.id==='area-part-3'),false,'the unusable part stays outside QA');
- assert.deepEqual(counts(await daily(date)),{cncTodayM2:0,cncTodaySheets:1,cncTodayUsableParts:3,cncTodayUnusableParts:1,unmeasuredCncTodaySheets:1});
+ assert.deepEqual(counts(await daily(date)),{cncTodayM2:2.65,cncTodaySheets:1,cncTodayUsableParts:3,cncTodayUnusableParts:1,unmeasuredCncTodaySheets:0});
  const scope={projectId,date,orderNumber:'BATCH 5'};
  assert.equal((await api('/fabrication-display/cnc-areas/preview',scope,null)).status,401);
  assert.equal((await api('/fabrication-display/cnc-areas/preview',scope,staff)).status,403);
@@ -56,9 +56,9 @@ test('authenticated area review restores daily usable m² without rewriting cutt
  assert.equal((await api('/fabrication-display/cnc-areas/save',body,staff)).status,403);
  assert.deepEqual(await originalJson(),original,'staff cannot change original records');
  const save=await api('/fabrication-display/cnc-areas/save',body);assert.equal(save.status,200,JSON.stringify(save.body));assert.ok(Math.abs(save.body.usableAreaM2-1.985)<1e-12);assert.equal(save.body.revision,11);
- assert.deepEqual(counts(await daily(date)),{cncTodayM2:1.99,cncTodaySheets:1,cncTodayUsableParts:3,cncTodayUnusableParts:1,unmeasuredCncTodaySheets:0});
+ assert.deepEqual(counts(await daily(date)),{cncTodayM2:2.65,cncTodaySheets:1,cncTodayUsableParts:3,cncTodayUnusableParts:1,unmeasuredCncTodaySheets:0});
  assert.deepEqual(await qaState(),qaBefore,'recording physical CNC areas does not approve QA or alter readiness');assert.deepEqual(await originalJson(),original,'all original CNC, stock, transaction, QA and load JSON remains byte-for-byte unchanged');
  const savedAreas=await Promise.all(panels.map(panel=>read('cnc-panel-area:'+panel.id)));assert.deepEqual(savedAreas.map(value=>value.areaM2),[.661,.661,.663,.663]);assert.ok(savedAreas.every(value=>value.revision===1&&value.binding.cutAt===cutAt));
  const retry=await api('/fabrication-display/cnc-areas/save',body);assert.equal(retry.status,200,JSON.stringify(retry.body));assert.equal(retry.body.idempotent,true);assert.equal(retry.body.revision,11);assert.equal(await read('revision'),11);assert.equal(await read('restoreEpoch'),3);
- assert.deepEqual(await Promise.all(panels.map(panel=>read('cnc-panel-area:'+panel.id))),savedAreas,'retry creates no new area revision');assert.deepEqual(await originalJson(),original);assert.deepEqual(counts(await daily(date)),{cncTodayM2:1.99,cncTodaySheets:1,cncTodayUsableParts:3,cncTodayUnusableParts:1,unmeasuredCncTodaySheets:0});
+ assert.deepEqual(await Promise.all(panels.map(panel=>read('cnc-panel-area:'+panel.id))),savedAreas,'retry creates no new area revision');assert.deepEqual(await originalJson(),original);assert.deepEqual(counts(await daily(date)),{cncTodayM2:2.65,cncTodaySheets:1,cncTodayUsableParts:3,cncTodayUnusableParts:1,unmeasuredCncTodaySheets:0});
 });
