@@ -128,7 +128,7 @@ test('repeated physical panels retain full IDs, each receives sticker m² and re
  const parsed={source,rows:[{page:1,labelId:'first',reference:'C3F-1',areaM2:.91,project,order:orderNumber,date:''},{page:2,labelId:'second',reference:'C3F-2',areaM2:.97,project,order:orderNumber,date:''},{page:3,labelId:'repeated',reference:'BS-6',quantity:3,areaM2:.02,project,order:orderNumber,date:''}]};
  const f=fixture({pages,labels:parsed});await f.upload();await f.uploadStickers();
  assert.equal(f.fields().length,5);assert.deepEqual(f.fields().map(field=>Number(field.props.value)),[.91,.02,.02,.97,.02]);
- assert.match(text(f.areaUi().draw()),/Copy 3/);await f.confirm();f.save();assert.equal(f.saves.length,1);
+ assert.doesNotMatch(text(f.areaUi().draw()),/\bCopy\s+\d+\b/);await f.confirm();f.save();assert.equal(f.saves.length,1);
  const rows=f.saves[0][0];assert.deepEqual(rows.map(row=>[row.panelNumber,row.copyNumber]),detected.map(row=>[row.panelNumber,row.copyNumber]));
  assert.ok(rows.every(row=>row.totalPanelArea===1.92&&row.panelAreaScope==='sheet'));
  assert.equal(Math.round(rows.reduce((sum,row)=>sum+row.fabricationArea.areaM2,0)*100),194);
