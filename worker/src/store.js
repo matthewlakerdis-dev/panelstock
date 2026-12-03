@@ -749,7 +749,7 @@ export class InventoryStore extends DurableObject {
       }
       check(same(collections[c.field].get(c.id)||null,c.before),'Stock changed on another device. Review pending changes before retrying.',409);
     }
-    assertCncRecutCompletions(this.read('app:cncPanels',[]),body.changes);
+    if(body.changes.some(change=>change?.field==='cncPanels'&&change.before?.cncRecutRequestId&&change.before.status==='pending'&&change.after?.status==='completed'))assertCncRecutCompletions(this.read('app:cncPanels',[]),body.changes);
     validateOffcutCreations(body.changes,collections.offcuts?[...collections.offcuts.values()]:[]);
     // Stock, photos, and their activity are committed as one immutable batch.
     const stockChanged=body.changes.some(c=>['variants','offcuts'].includes(c.field) && (c.before?.qty||0)!==(c.after?.qty||0));
