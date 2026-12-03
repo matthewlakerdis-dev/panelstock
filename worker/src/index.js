@@ -293,6 +293,7 @@ export default {
         const access=await store.handle('/session','GET',{},token,request.headers.get('CF-Connecting-IP')||'unknown');
         if(access.status!==200)return response(access.body,access.status,origin);
         if(!access.body.isAdmin)return response({error:'Admin access required'},403,origin);
+        if(url.pathname==='/reports/production-area-options')return response({projects:await store.readProductionAreaOptions()},200,origin);
         const report=url.pathname.slice('/reports/'.length);
         if(!ADMIN_REPORT_IDS.has(report))return response({error:'Report not found'},404,origin);
         const headers=new Headers(response({},200,origin).headers);

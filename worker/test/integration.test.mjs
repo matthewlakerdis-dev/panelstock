@@ -41,6 +41,17 @@ test('Reports downloads require an admin session and return private Excel snapsh
  assert.equal((await request('/reports/cnc-tracker')).status,401);
  assert.equal((await request('/reports/cnc-tracker',undefined,staff)).status,403);
  assert.equal((await request('/reports/__proto__',undefined,admin)).status,404);
+ const optionsRoute='/reports/production-area-options';
+ assert.equal((await request(optionsRoute,undefined,staff)).status,403);
+ const options=await request(optionsRoute,undefined,admin);
+ assert.equal(options.status,200);
+ assert.ok(options.body.projects.some(project=>project.project==='Legacy exemption project'&&project.orders.includes('LEGACY-1')));
+ assert.equal((await request('/reports/m2-daily-panels?order=001',undefined,admin)).status,400);
+ const scoped=await mf.dispatchFetch('http://localhost/reports/m2-daily-panels?format=pdf&project=Legacy+exemption+project&order=LEGACY-1',{headers:{Authorization:'Bearer '+admin}});
+ assert.equal(scoped.status,200);
+ assert.equal(scoped.headers.get('content-disposition'),'attachment; filename="Production-m2_Panels_Daily_All-Periods_Project-Legacy-exemption-project_Order-LEGACY-1.pdf"');
+ assert.equal((await PDFDocument.load(await scoped.arrayBuffer())).getPageCount(),1);
+
  for(const report of ['cnc-tracker','cnc-daily','cnc-weekly','cnc-monthly','site-orders','m2-daily-panels','m2-weekly-gates','m2-monthly-all']){
    const response=await mf.dispatchFetch('http://localhost/reports/'+report,{headers:{Authorization:'Bearer '+admin,Origin:origin}});
    assert.equal(response.status,200);

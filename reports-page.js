@@ -94,13 +94,25 @@
           h("span",null,value?periodLabel(value,period):"Any "+{daily:"date",weekly:"week",monthly:"month"}[period]),h("span",{"aria-hidden":true,className:"text-cyan-800"},"▦")),
         open&&h(PeriodDialog,{label,value,period,close,commit:next=>{onChange(next);close();}}));
     }
-    return function ReportsPage({renderStockExport, renderActivityReport, catalogue, renderMaterialCatalogue, damage, dateRanges, email, recipients, loadQa, downloadQaOverview, QaReport, ActiveOrdersReportButton, loadOrders, download}) {
+    return function ReportsPage({renderStockExport, renderActivityReport, catalogue, renderMaterialCatalogue, damage, dateRanges, email, recipients, loadQa, downloadQaOverview, QaReport, ActiveOrdersReportButton, loadOrders, loadProductionOptions, download}) {
       const [selection, setSelection] = useState("");
       const [format, setFormat] = useState("pdf");
       const [range, setRange] = useState("all");
       const [period, setPeriod] = useState("daily");
       const [from, setFrom] = useState("");
       const [to, setTo] = useState("");
+      const [productionProjects,setProductionProjects] = useState(null);
+      const [productionProject,setProductionProject] = useState("");
+      const [productionOrder,setProductionOrder] = useState("");
+      const [productionOptionsError,setProductionOptionsError] = useState("");
+      useEffect(()=>{
+        if(selection!=="m2"||!loadProductionOptions)return;
+        let active=true;
+        setProductionOptionsError("");
+        loadProductionOptions().then(projects=>{if(active)setProductionProjects(projects);})
+          .catch(error=>{if(active)setProductionOptionsError(error.message);});
+        return ()=>{active=false;};
+      },[selection,loadProductionOptions]);
       const [product, setProduct] = useState("all");
       const [busy, setBusy] = useState(false);
       const [status, setStatus] = useState(null);
@@ -168,7 +180,7 @@
         {id: "catalogue", label: "Panel Catalogue", formats: catalogue},
         {id: "damage", label: "Stock damage", run: () => damage(range)},
         {id: "materials", label: "Material Catalogue"},
-        {id: "m2", label: "Production m²", run: () => download(`m2-${period}-${product}`, {from, to, format:"pdf"})},
+        {id: "m2", label: "Production m²", run: () => download(`m2-${period}-${product}`, {from, to, project:productionProject, order:productionOrder, format:"pdf"})},
         ...(ActiveOrdersReportButton ? [{id: "active-orders", label: "Active Site Orders PDF"}] : []),
         {id: "qa", label: "QA inspection history", run: () => setQaReport(selectedQaItem)},
         {id: "email", label: "Stock and CNC email report", run: email}
@@ -182,7 +194,7 @@
       const canRun = report && !busy && (!isEmail || recipients.length > 0) && (!isQa || selectedQaItem);
       const selectClass = "block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm";
       const field = (label, props, options) => h("label", {className:"block space-y-2 text-sm font-semibold text-slate-800"},
-        h("span", null, label), h("select", {...props, disabled:busy, className:selectClass}, options));
+        h("span", null, label), h("select", {...props, disabled:busy||props.disabled, className:selectClass}, options));
       const periodUnit = {daily:"date", weekly:"week", monthly:"month"}[period];
       const periodBound = (label,value,update) => h(PeriodPicker,{key:period+label,label,value,period,disabled:busy,
         onChange:next=>{update(next);setStatus(null);}});
@@ -214,6 +226,16 @@
           ]),
           selection === "m2" && field("Product", {value:product, onChange:event => {setProduct(event.target.value); setStatus(null);}},
             [["all", "Panels and gates"], ["panels", "Panels only"], ["gates", "Gates only"]].map(([value, label]) => h("option", {key:value, value}, label))),
+          selection === "m2" && h("div",{className:"grid gap-4 sm:grid-cols-2"},
+            field("Project",{value:productionProject,onChange:event=>{setProductionProject(event.target.value);setProductionOrder("");setStatus(null);}},[
+              h("option",{key:"",value:""},"All projects"),
+              ...(productionProjects||[]).map(({project})=>h("option",{key:project,value:project},project))
+            ]),
+            field("Order number",{value:productionOrder,disabled:!productionProject,onChange:event=>{setProductionOrder(event.target.value);setStatus(null);}},[
+              h("option",{key:"",value:""},"All orders"),
+              ...(productionProjects?.find(({project})=>project===productionProject)?.orders||[]).map(order=>h("option",{key:order,value:order},order))
+            ])),
+          selection === "m2" && productionOptionsError && h("p",{role:"alert",className:"text-sm text-red-700"},productionOptionsError),
           selection === "m2" && field("Group by", {value:period, onChange:event => {setPeriod(event.target.value); setFrom(""); setTo(""); setStatus(null);}},
             [["daily", "Daily"], ["weekly", "Weekly"], ["monthly", "Monthly"]].map(([value, label]) => h("option", {key:value, value}, label))),
           selection === "m2" && h("div", {className:"grid gap-4 sm:grid-cols-2"},

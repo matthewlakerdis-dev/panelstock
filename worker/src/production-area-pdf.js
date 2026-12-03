@@ -22,7 +22,7 @@ function displayBound(value, period) {
   return (period === 'monthly' ? monthFormat : dayFormat).format(date);
 }
 
-export async function createProductionAreaPdf({columns, data, product, period, from, to}) {
+export async function createProductionAreaPdf({columns, data, product, period, from, to, project, order}) {
   const doc = await PDFDocument.create();
   const assets = toolboxPdfAssets();
   doc.registerFontkit(fontkit);
@@ -57,6 +57,13 @@ export async function createProductionAreaPdf({columns, data, product, period, f
     page.drawLine({start:{x:left,y:504},end:{x:right,y:504},thickness:1,color:rule});
     draw(range,left,480,14,ink);
     draw(grouping+' · '+products[product]+(totalIndex>=0&&columns.includes('Fabrication area (m²)')?' · Total = cutting + gates; fabrication shown separately':''),left,463,9,muted);
+    if(project){
+      const supported=new Set(font.getCharacterSet());
+      const text=[...('Project: '+project+(order?' · Order: '+order:''))].map(c=>supported.has(c.codePointAt(0))?c:'?').join('');
+      let label=text;
+      while(font.widthOfTextAtSize(label,8)>width-12)label=label.slice(0,-1);
+      draw(label===text?label:label+'...',left,452,8,muted);
+    }
     page.drawRectangle({x:left,y:425,width,height:26,color:teal});
     if (totalIndex >= 0) page.drawRectangle({x:columnLeft(totalIndex),y:425,width:areaWidth,height:26,color:totalHeader});
     columns.forEach((column,i)=>drawCell(period === 'monthly' && i === 0 ? 'Month' : column,i,434,9,white));
