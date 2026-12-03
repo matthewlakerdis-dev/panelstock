@@ -1,4 +1,5 @@
 import {assemblyQaApplies} from './qa-assemblies.js';
+import {isCncUsable} from './cnc-recut-state.js';
 import {requireCondition as check} from './security.js';
 
 // Enrollment is tied to the existing cut, rather than its editable human label.
@@ -13,7 +14,7 @@ export function panelQaResetEnrolled(panel,record){
 }
 
 export function panelQaApplies(panel,record,enabledFrom){
-  return panel?.status==='completed'&&(
+  return isCncUsable(panel)&&panel.status==='completed'&&(
     !!panel.completedAt&&String(panel.completedAt)>=enabledFrom||
     !!record?.qaExemptionHistory?.length||panelQaResetEnrolled(panel,record)||assemblyQaApplies(panel)
   );

@@ -5,6 +5,7 @@ export const CNC_COLUMNS=['Project','Order No.','Sheet','Length (mm)','Width (mm
 // Keep the connected workbook range aligned with every column in this ordered list.
 
 import {sumCncPanelArea} from './cnc-input.js';
+import {isCncUnusable,isCncAggregate,isCncUsable} from './cnc-recut-state.js';
 import {normalizeCncSettings} from './cnc-settings.js';
 import {siteOrdersSheet,SITE_ORDER_COLUMNS,splitSiteOrderRows} from './site-orders-excel.js';
 
@@ -27,15 +28,22 @@ export function buildCncExcelRows(panels,splitDateTime) {
     current.panels.push(panel);grouped.set(key,current);
   }
   return [...grouped.values()].map((group,index)=>{
-    const completed=group.panels.every(panel=>panel.status==='completed');
+    const physical=group.panels.filter(panel=>!isCncAggregate(panel)),completed=physical.length>0&&physical.every(panel=>panel.status==='completed');
     let uploadedPanel=group.panels[0]||{},completedPanel=completed?(group.panels[0]||{}):{};
     for(const panel of group.panels) {
       if(String(panel.uploadedAt||'').localeCompare(String(uploadedPanel.uploadedAt||''))<0)uploadedPanel=panel;
       if(completed&&String(panel.completedAt||'').localeCompare(String(completedPanel.completedAt||''))>0)completedPanel=panel;
     }
     const uploaded=splitDateTime(uploadedPanel.uploadedAt),finished=splitDateTime(completedPanel.completedAt),row=index+2;
-    const panelIds=[...new Set(group.panels.map(panel=>panel.panelNumber?(panel.panelNumber+(panel.copyNumber?' (copy '+panel.copyNumber+')':'')):'').filter(Boolean))].join(', ');
-    const panelArea=sumCncPanelArea(group.panels);
+    const usable=group.panels.filter(isCncUsable),rejected=group.panels.filter(isCncUnusable),partial=group.panels.some(panel=>isCncUnusable(panel)||isCncAggregate(panel));
+    const panelLabel=panel=>panel.panelNumber?(panel.panelNumber+(panel.copyNumber?' (copy '+panel.copyNumber+')':'')):'';
+    const panelIds=[...new Set(usable.map(panelLabel).filter(Boolean))].join(', ');
+    // A shared nesting total cannot be divided between good and damaged parts.
+    // Keep the physical sheet and stock history, and report only known good area.
+    const areaPanels=partial?usable.filter(panel=>panel.panelAreaScope!=='sheet'):usable;
+    const panelArea=sumCncPanelArea(areaPanels);
+    const incompleteArea=partial&&usable.some(panel=>panel.panelAreaScope==='sheet'||!(Number(panel.totalPanelArea)>0));
+    const recutNotes=[rejected.length?'Unusable — recut requested: '+rejected.map(panelLabel).filter(Boolean).join(', '):'',incompleteArea?'Usable panel area incomplete; individual areas are required after a partial recut':''].filter(Boolean);
     const savedPanel=completed&&group.panels.find(panel=>panel.offcutOutcome==='confirmed'&&(Array.isArray(panel.savedOffcuts)?panel.savedOffcuts.length:panel.offcutDetails));
     const savedOffcuts=savedPanel?(Array.isArray(savedPanel.savedOffcuts)?savedPanel.savedOffcuts:[savedPanel.offcutDetails]):[];
     const offcutDetails=savedOffcuts.map(offcut=>`${Math.max(Number(offcut.length)||0,Number(offcut.width)||0)} × ${Math.min(Number(offcut.length)||0,Number(offcut.width)||0)} mm · ${offcut.color||''} · ${offcut.material||''}${offcut.thickness?` · ${offcut.thickness}mm`:''}`).join('; ');
@@ -49,8 +57,8 @@ export function buildCncExcelRows(panels,splitDateTime) {
       if(remakeReasons.has(key))return [];
       remakeReasons.add(key);
       return [reason?`Remake: ${reason}`:'Remake'];
-    }).join('; ');
-    return {'Project':group.project,'Order No.':group.orderNumber,'Sheet':group.sheetNumber,'Length (mm)':group.length||'','Width (mm)':group.width||'','Sheet area (m²)':{formula:`D${row}*E${row}/1000000`,value:group.length*group.width/1000000},'Panel IDs':panelIds,'Panel area (m²)':panelArea||'','Waste':{formula:`IF(F${row}>0,MAX(0,(F${row}-H${row})/F${row}),"")`,value:group.length&&group.width?Math.max(0,(group.length*group.width/1000000-panelArea)/(group.length*group.width/1000000)):''},'Status':completed?'Completed':'Pending','Off-cut':completed?(savedOffcuts.length?'✓':'✕'):'-','Details':offcutDetails,'Template / Remake':classified?'✓':'✕','Notes':classificationNotes,'Uploaded by':uploadedPanel.uploadedBy||'','Date uploaded':uploaded.date,'Time uploaded':uploaded.time,'Completed by':completedPanel.completedBy||'','Date completed':finished.date,'Time completed':finished.time};
+    }).concat(recutNotes).join('; ');
+    return {...(partial?{cncRecutAffected:true}:{}),...(incompleteArea?{usableAreaIncomplete:true}:{}),'Project':group.project,'Order No.':group.orderNumber,'Sheet':group.sheetNumber,'Length (mm)':group.length||'','Width (mm)':group.width||'','Sheet area (m²)':{formula:`D${row}*E${row}/1000000`,value:group.length*group.width/1000000},'Panel IDs':panelIds,'Panel area (m²)':panelArea||'','Waste':{formula:incompleteArea?'""':`IF(F${row}>0,MAX(0,(F${row}-H${row})/F${row}),"")`,value:!incompleteArea&&group.length&&group.width?Math.max(0,(group.length*group.width/1000000-panelArea)/(group.length*group.width/1000000)):''},'Status':completed?'Completed':'Pending','Off-cut':completed?(savedOffcuts.length?'✓':'✕'):'-','Details':offcutDetails,'Template / Remake':classified?'✓':'✕','Notes':classificationNotes,'Uploaded by':uploadedPanel.uploadedBy||'','Date uploaded':uploaded.date,'Time uploaded':uploaded.time,'Completed by':completedPanel.completedBy||'','Date completed':finished.date,'Time completed':finished.time};
   });
 }
 
@@ -78,10 +86,10 @@ const panelCount=value=>String(value||'').split(',').map(id=>id.trim()).filter(B
 export const CNC_REPORT_PERIODS=['daily','weekly','monthly'];
 const excelDate=value=>Math.floor((reportDate(value).getTime()-Date.UTC(1899,11,30))/86400000);
 export function buildCncReportRows(rows,now=new Date(),gateRows,fabricationRows) {
-  const daily=new Map(),weekly=new Map(),monthly=new Map(),withGates=Array.isArray(gateRows),withFabrication=Array.isArray(fabricationRows);
+  const daily=new Map(),weekly=new Map(),monthly=new Map(),recutDays=new Set(),withGates=Array.isArray(gateRows),withFabrication=Array.isArray(fabricationRows);
   const empty=date=>({date:new Date(date),sheets:0,panels:0,area:0,gateArea:0,fabricationArea:0});
   const add=(values,date,entry)=>{const key=dateKey(date),value=values.get(key)||empty(date);for(const field of ['sheets','panels','area','gateArea','fabricationArea'])value[field]+=entry[field];values.set(key,value);};
-  const events=rows.filter(row=>String(row.Status||'').trim().toLowerCase()==='completed').map(row=>({date:reportDate(row['Date completed']),sheets:1,panels:panelCount(row['Panel IDs']),area:Number(row['Panel area (m²)'])||0,gateArea:0,fabricationArea:0}));
+  const events=rows.filter(row=>String(row.Status||'').trim().toLowerCase()==='completed').map(row=>({date:reportDate(row['Date completed']),sheets:1,panels:panelCount(row['Panel IDs']),area:Number(row['Panel area (m²)'])||0,gateArea:0,fabricationArea:0,recutAffected:row.cncRecutAffected===true}));
   const seen=new Set();
   for(const gate of gateRows||[]){
     const date=new Date(gate.completedAt),area=Number(gate.areaM2);
@@ -100,6 +108,7 @@ export function buildCncReportRows(rows,now=new Date(),gateRows,fabricationRows)
   }
   for(const entry of events){
     const completed=entry.date;if(!completed)continue;
+    if(entry.recutAffected)recutDays.add(dateLabel(completed));
     add(daily,completed,entry);
     const monday=new Date(completed);monday.setUTCDate(monday.getUTCDate()-(monday.getUTCDay()+6)%7);add(weekly,monday,entry);
     add(monthly,new Date(Date.UTC(completed.getUTCFullYear(),completed.getUTCMonth(),1)),entry);
@@ -118,7 +127,7 @@ export function buildCncReportRows(rows,now=new Date(),gateRows,fabricationRows)
   fillPeriods(monthly,new Date(Date.UTC(today.getUTCFullYear(),today.getUTCMonth(),1)),date=>date.setUTCMonth(date.getUTCMonth()+1));
   const round=value=>Math.round(value*100)/100;
   const format=values=>[...values.values()].sort((a,b)=>a.date-b.date).map(value=>({date:dateLabel(value.date),sheets:value.sheets,panels:value.panels,area:round(value.area),...(withFabrication?{fabricationArea:round(value.fabricationArea)}:{}),...(withGates?{gateArea:round(value.gateArea),totalArea:round(round(value.area)+round(value.gateArea))}:{})}));
-  return {daily:format(daily).filter(row=>(row.totalArea??row.area)!==0||(row.fabricationArea||0)!==0),weekly:format(weekly),monthly:format(monthly)};
+  return {daily:format(daily).filter(row=>recutDays.has(row.date)||(row.totalArea??row.area)!==0||(row.fabricationArea||0)!==0),weekly:format(weekly),monthly:format(monthly)};
 }
 // Each report uses its own read-only web query, including newly completed periods.
 export function buildCncReportFeed(rows,period,now=new Date(),gateRows,fabricationRows) {

@@ -16,6 +16,7 @@ body{background:#f5f5f4;font-family:system-ui,-apple-system,sans-serif}.app{max-
 
 .job>summary{min-height:52px;padding:10px 8px}.order>summary{min-height:76px;padding:18px 14px}
 .order>summary{flex-wrap:wrap}.order-text{min-width:120px}.sheets{padding:0 12px 8px}.sheet{border-top:1px solid #e7e5e4;padding-top:6px}.sheet-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;min-height:54px;padding:6px 0}.sheet-heading strong{font-size:12px;color:#475569}.sheet .panels{padding:0 0 8px}
+.badge.unusable{background:#fee2e2;color:#991b1b}.badge.history{background:#e2e8f0;color:#475569}
 </style></head><body>
 <div class="app"><header><img src="__CNC_LOGO__" alt="Lennox Facades"><div class="header-right"><h1>CNC Tracker</h1><span class="readonly">Read-only live view</span></div></header>
 <main><div class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><label class="sr-only" for="search">Search CNC schedule</label><input id="search" type="search" placeholder="Search order, job, sheet or panel…"></div>
@@ -34,13 +35,14 @@ document.getElementById('download').href='/cnc-tracker?token='+encodeURIComponen
 function el(tag,className,text){const node=document.createElement(tag);if(className)node.className=className;if(text!=null)node.textContent=text;return node;}
 function gridIcon(){const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','1.5');const path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d','M3 3h18v18H3zM3 9h18M9 3v18');svg.append(path);return svg;}
 function date(iso){if(!iso)return '';const value=new Date(iso);return Number.isNaN(value.getTime())?'':value.toLocaleString([], {dateStyle:'short',timeStyle:'short'});}
+function panelState(panel){return panel.cncRecutAggregate?'history':panel.cncUnusable?'unusable':panel.status==='completed'?'completed':'pending';}
 function render(){
  const q=search.value.trim().toLowerCase(), filter=status.value, groups=new Map(), totals=new Map(), jobTotals=new Map();
  for(const panel of panels){
-  const job=normalizeCncInput(panel).jobReference, key=JSON.stringify(['order',job,String(panel.orderNumber)]), done=panel.status==='completed';
-  const jobTotal=jobTotals.get(job)||{pending:0,completed:0};jobTotal[done?'completed':'pending']++;jobTotals.set(job,jobTotal);
-  const total=totals.get(key)||{pending:0,completed:0,sheets:new Set()};total[done?'completed':'pending']++;total.sheets.add(String(panel.sheetNumber));totals.set(key,total);
-  if(filter!=='all' && (done?'completed':'pending')!==filter)continue;
+  const job=normalizeCncInput(panel).jobReference, key=JSON.stringify(['order',job,String(panel.orderNumber)]), state=panelState(panel);
+  const jobTotal=jobTotals.get(job)||{pending:0,completed:0,unusable:0,history:0};jobTotal[state]++;jobTotals.set(job,jobTotal);
+  const total=totals.get(key)||{pending:0,completed:0,unusable:0,history:0,sheets:new Set()};total[state]++;total.sheets.add(String(panel.sheetNumber));totals.set(key,total);
+  if(filter==='all'?state==='history':state!==filter)continue;
   if(q && ![panel.orderNumber,panel.jobReference,panel.sheetNumber,panel.panelNumber].join(' ').toLowerCase().includes(q))continue;
   if(!groups.has(key))groups.set(key,[]);groups.get(key).push(panel);
  }
@@ -51,12 +53,12 @@ function render(){
   if(!jobGroups.has(job)){
    const jobDetails=el('details','job'), jobId=JSON.stringify(['job',job]);jobDetails.dataset.order=jobId;jobDetails.open=expanded.has(jobId)?expanded.get(jobId):false;
    jobDetails.addEventListener('toggle',()=>{if(jobDetails.isConnected)expanded.set(jobId,jobDetails.open);});
-   const jobSummary=el('summary');jobSummary.append(el('strong','',job||'No job reference'));const jt=jobTotals.get(job);jobSummary.append(el('span','job-summary-count',(jt.pending+jt.completed)+((jt.pending+jt.completed)===1?' panel':' panels')),el('span','chevron','›'));jobDetails.append(jobSummary);
+   const jobSummary=el('summary');jobSummary.append(el('strong','',job||'No job reference'));const jt=jobTotals.get(job),jobCount=jt.pending+jt.completed+jt.unusable;jobSummary.append(el('span','job-summary-count',jobCount+(jobCount===1?' panel':' panels')+(jt.history?' · '+jt.history+' original record'+(jt.history===1?'':'s'):'')),el('span','chevron','›'));jobDetails.append(jobSummary);
    const content=el('div');jobDetails.append(content);jobGroups.set(job,content);fragment.append(jobDetails);
   }
   const details=el('details','order');details.dataset.order=key;details.open=expanded.has(key)?expanded.get(key):Boolean(q);
   details.addEventListener('toggle',()=>{if(!details.isConnected)return;expanded.set(key,details.open);});
-  const summary=el('summary'), total=totals.get(key), totalCount=total.pending+total.completed;
+  const summary=el('summary'), total=totals.get(key), totalCount=total.pending+total.completed+total.unusable;
   const icon=el('span','order-icon');icon.setAttribute('aria-hidden','true');icon.append(gridIcon());
   const title=el('span','order-text');title.append(el('strong','','Order '+order),el('small','',total.sheets.size+' sheet'+(total.sheets.size===1?'':'s')+' · '+totalCount+' panel'+(totalCount===1?'':'s')));
   const progress=el('span','order-status');progress.append(el('b','',total.completed+'/'+totalCount),el('span','','complete'));
@@ -67,9 +69,9 @@ function render(){
    const section=el('section','sheet'),heading=el('div','sheet-heading'),grid=el('div','panels');heading.append(el('strong','','Sheet '+sheet));
    section.append(heading);
    for(const panel of sheetPanels){
-    const card=el('article','panel'), head=el('div','panel-head'), done=panel.status==='completed';
-    head.append(el('span','label','Panel '+normalizeCncInput(panel).panelNumber+(panel.copyNumber?' · Copy '+panel.copyNumber:'')),el('span','badge'+(done?' done':''),done?'Completed':'Pending'));card.append(head);
-    if(done)card.append(el('div','meta','Completed '+date(panel.completedAt)+(panel.completedBy?' by '+panel.completedBy:'')));
+    const card=el('article','panel'), head=el('div','panel-head'), state=panelState(panel),done=state==='completed';
+    head.append(el('span','label',(state==='history'?'Original record ':'Panel ')+normalizeCncInput(panel).panelNumber+(panel.copyNumber?' · Copy '+panel.copyNumber:'')),el('span','badge'+(done?' done':state==='unusable'?' unusable':state==='history'?' history':''),state==='unusable'?'Unusable · recut requested':state==='history'?'Original cutting history':done?'Completed':'Pending'));card.append(head);
+    if(panel.completedAt)card.append(el('div','meta',(done?'Completed ':'Cut ')+date(panel.completedAt)+(panel.completedBy?' by '+panel.completedBy:'')));
     grid.append(card);
    }
    section.append(grid);sheets.append(section);
@@ -79,8 +81,8 @@ function render(){
  orders.replaceChildren(fragment);const empty=document.getElementById('empty');empty.hidden=groups.size>0;
  empty.replaceChildren(el('strong','',panels.length?'No matching panels':'No panels scheduled yet.'),el('p','',panels.length?'Try a different search or status.':'Scheduled panels will appear here automatically.'));
  const counts=document.getElementById('counts');counts.replaceChildren();
- for(const [value,label] of [['all','All'],['pending','Pending'],['completed','Completed']]){
-  const count=panels.filter(p=>value==='all'||(p.status==='completed')===(value==='completed')).length;
+ for(const [value,label] of [['all','All'],['pending','Pending'],['completed','Completed'],['unusable','Unusable'],['history','History']]){
+  const count=panels.filter(panel=>value==='all'?panelState(panel)!=='history':panelState(panel)===value).length;
   const button=el('button','pill'+(filter===value?' active':''),label+' ('+count+')');button.type='button';button.dataset.status=value;button.setAttribute('aria-pressed',String(filter===value));
   button.onclick=()=>{status.value=value;render();counts.querySelector('[data-status="'+value+'"]').focus();};counts.append(button);
  }

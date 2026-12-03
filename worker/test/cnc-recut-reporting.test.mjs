@@ -1,0 +1,104 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {buildCncExcelRows,buildCncReportRows} from '../src/cnc-excel.js';
+import {fabricationProductionReportRows} from '../src/fabrication-production-report.js';
+import {fabricationSnapshot} from '../src/fabrication-display.js';
+import {buildSiteOrderRows} from '../src/site-orders-excel.js';
+import {buildPanelProgress} from '../src/panel-progress.js';
+
+const cut='2026-12-01T01:00:00Z',approvedAt='2026-12-01T02:00:00Z';
+const base={jobReference:'Recut project',orderNumber:'25',sheetNumber:'1',status:'completed',completedAt:cut,stockItemType:'variant',stockItemId:'stock',sheetWidth:4000,sheetHeight:1500,totalPanelArea:2,panelAreaScope:'panel'};
+const panel=(id,patch={})=>({...base,id,panelNumber:id,...patch});
+const approved=id=>({id,kind:'panel',status:'approved',latest:{status:'approved',checkedAt:approvedAt}});
+const date=()=>({date:'01/12/2026',time:'11:00'});
+const reports=panels=>buildCncReportRows(buildCncExcelRows(panels,date),new Date('2026-12-01T04:00:00Z'));
+const order={id:'recut-order-0000001',project:base.jobReference,orderNumber:base.orderNumber,orderType:'Panels',status:'approved'};
+
+test('a damaged part does not count as usable CNC output, while its physical sheet remains recorded',()=>{
+  const input=[panel('GOOD',{totalPanelArea:3}),panel('BAD',{cncUnusable:{requestId:'request',reason:'PRIVATE REASON',photo:'PRIVATE PHOTO'}})],before=structuredClone(input);
+  const [row]=buildCncExcelRows(input,date);
+  assert.equal(row['Panel IDs'],'GOOD');
+  assert.equal(row['Panel area (m²)'],3);
+  assert.equal(row['Sheet area (m²)'].value,6);
+  assert.equal(row.Waste.value,0.5);
+  assert.match(row.Notes,/Unusable.*BAD/);
+  assert.doesNotMatch(JSON.stringify(row),/PRIVATE/);
+  assert.deepEqual(reports(input).daily,[{date:'01/12/2026',sheets:1,panels:1,area:3}]);
+  assert.deepEqual(input,before);
+});
+
+test('an accepted replacement counts once and both actual CNC sheets remain in the report',()=>{
+  const original=panel('old',{panelNumber:'P-1',cncUnusable:{requestId:'request'},cncReplacementId:'replacement'});
+  const replacement=panel('replacement',{panelNumber:'P-1',sheetNumber:'RC-1',cncRecutOf:'old',cncRecutRequestId:'request'});
+  const input=[original,panel('GOOD',{totalPanelArea:3}),replacement];
+  assert.deepEqual(reports(input).daily,[{date:'01/12/2026',sheets:2,panels:2,area:5}]);
+  assert.deepEqual(fabricationProductionReportRows(input,input.map(p=>approved(p.id))),[
+    {id:'GOOD',completedAt:approvedAt,areaM2:3},
+    {id:'replacement',completedAt:approvedAt,areaM2:2}
+  ]);
+});
+
+test('a fully unusable sheet retains its cut count and full waste with zero usable output',()=>{
+  const input=[panel('BAD',{cncUnusable:{requestId:'request'}})];
+  const [row]=buildCncExcelRows(input,date);
+  assert.equal(row.Status,'Completed');
+  assert.equal(row['Panel IDs'],'');
+  assert.equal(row['Panel area (m²)'],'');
+  assert.equal(row.Waste.value,1);
+  assert.deepEqual(reports(input).daily,[{date:'01/12/2026',sheets:1,panels:0,area:0}]);
+});
+
+test('a damaged sheet total is never allocated between parts or counted again on legacy children',()=>{
+  for(const input of [
+    [panel('GOOD',{totalPanelArea:4.2,panelAreaScope:'sheet'}),panel('BAD',{totalPanelArea:4.2,panelAreaScope:'sheet',cncUnusable:{requestId:'request'}})],
+    [panel('aggregate',{panelNumber:'GOOD, BAD',status:'pending',completedAt:null,totalPanelArea:4.2,panelAreaScope:'sheet',cncRecutAggregate:{partIds:['GOOD','BAD']}}),panel('GOOD',{totalPanelArea:undefined,panelAreaScope:undefined,cncRecutPartOf:'aggregate'}),panel('BAD',{totalPanelArea:undefined,panelAreaScope:undefined,cncRecutPartOf:'aggregate',cncUnusable:{requestId:'request'}})]
+  ]){
+    const [row]=buildCncExcelRows(input,date);
+    assert.equal(row.Status,'Completed');
+    assert.equal(row['Panel IDs'],'GOOD');
+    assert.equal(row['Panel area (m²)'],'');
+    assert.equal(row.usableAreaIncomplete,true);
+    assert.equal(row.Waste.value,'');
+    assert.equal(row.Waste.formula,'""');
+    assert.match(row.Notes,/individual areas are required/);
+    assert.deepEqual(reports(input).daily,[{date:'01/12/2026',sheets:1,panels:1,area:0}]);
+  }
+  const ordinary=[panel('A',{panelAreaScope:'sheet',totalPanelArea:4.2}),panel('B',{panelAreaScope:'sheet',totalPanelArea:4.2})];
+  assert.equal(buildCncExcelRows(ordinary,date)[0]['Panel area (m²)'],4.2);
+});
+
+test('project overview shows only usable output and flags partial individual area gaps',()=>{
+  const input=[panel('GOOD',{totalPanelArea:3}),panel('UNKNOWN',{totalPanelArea:4.2,panelAreaScope:'sheet'}),panel('BAD',{cncUnusable:{requestId:'request'}})];
+  const snapshot=fabricationSnapshot({projects:[{id:'project',name:base.jobReference}],settings:{revision:0,slideSeconds:15,projectIds:['project'],budgets:{}},panels:input,qaRecords:input.map(p=>approved(p.id)),areas:{},now:new Date('2026-12-01T03:00:00Z')});
+  assert.equal(snapshot.projects[0].metrics.cncM2,3);
+  assert.equal(snapshot.projects[0].metrics.cncTodayM2,3);
+  assert.equal(snapshot.projects[0].metrics.completedSheets,1);
+  assert.equal(snapshot.projects[0].metrics.unmeasuredCncSheets,1);
+  assert.equal(snapshot.projects[0].metrics.fabricatedM2,3);
+});
+
+test('progress follows one current recut attempt and retains an unresolved damaged part as attention',()=>{
+  const original=panel('old',{panelNumber:'P-1',cncUnusable:{requestId:'request'}});
+  const before=buildPanelProgress([order],[original],[],[])[0];
+  assert.equal(before.pieces.length,1);
+  assert.equal(before.pieces[0].stages.routed,'rework');
+  assert.equal(before.stages.find(s=>s.key==='routed').state,'rework');
+  const replacement=panel('replacement',{panelNumber:'P-1',sheetNumber:'RC-1',status:'pending',completedAt:undefined,cncRecutOf:'old',cncRecutRequestId:'request'});
+  const linked={...original,cncReplacementId:'replacement'};
+  const scheduled=buildPanelProgress([order],[linked,replacement],[],[])[0];
+  assert.deepEqual(scheduled.pieces.map(piece=>piece.id),['replacement']);
+  assert.equal(scheduled.stages.find(s=>s.key==='routed').total,1);
+  assert.equal(scheduled.stages.find(s=>s.key==='routed').state,'pending');
+  assert.equal(buildSiteOrderRows([order],[linked,replacement],[],[])[0]['Ready for dispatch'],'-');
+});
+
+test('an unusable original cannot keep a completed replacement waiting for the original coating shipment',()=>{
+  const original=panel('old',{panelNumber:'P-1',cncUnusable:{requestId:'request'},cncReplacementId:'replacement'});
+  const replacement=panel('replacement',{panelNumber:'P-1',sheetNumber:'RC-1',cncRecutOf:'old',cncRecutRequestId:'request'});
+  const stock=[{id:'stock',color:'Milled'}];
+  const loads=[{id:'load',project:base.jobReference,orderNumber:base.orderNumber,status:'ready_for_site',panelIds:['replacement'],coatingCompleted:{at:cut},finalQa:{at:approvedAt},legs:[{destinationType:'powder_coaters',at:cut}]}];
+  const [row]=buildSiteOrderRows([order],[original,replacement],[approved('replacement')],loads,stock);
+  assert.equal(row['Sent to PC'],'✓');
+  assert.equal(row['Final QA'],'✓');
+  assert.equal(row['Ready for dispatch'],'✓');
+});

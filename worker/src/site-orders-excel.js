@@ -3,6 +3,7 @@ import dispatchProgress from '../../order-dispatch-progress.js';
 import {orderTypeLabel} from './order-types.js';
 import {isGateOrder,gateProductionStages,GATE_STAGES} from './gate-order-progress.js';
 import {panelLoadView,panelRequiresPowderCoating} from './panel-dispatch.js';
+import {isCncUnusable,isCncAggregate,isCncUsable} from './cnc-recut-state.js';
 
 export const SITE_ORDER_ROW_COLUMNS=['Date ordered','PDF','Project','Order number','Order type','Who ordered it','Location','Order notes','Requested date','Scheduled date','Status','Drawn','Toolpathed','Routed / cut','Scheduled for production','QA','Sent to PC','Final QA','Ready for dispatch','Notes','Action','Schedule delivery'];
 const STATUS_NOTES_SITE_ORDER_COLUMNS=SITE_ORDER_ROW_COLUMNS.filter(key=>key!=='Notes').map(key=>key==='Status'?'Status / notes':key);
@@ -43,7 +44,7 @@ export function siteOrderDate(value,timestamp=false){
 export function buildSiteOrderRows(orders,panels=[],records=[],loads=[],stock=[],schedule=[]){
  const bookedOrders=new Set(schedule.filter(entry=>entry.orderId&&entry.assignedResourceType!=='vehicle'&&!String(entry.assignedUsername||'').startsWith('vehicle:')&&String(entry.assignedUsername||'').trim()&&['general','cnc','stock-order','drawing','fabrication','powder-coating'].includes(entry.scheduleType||'general')&&entry.status!=='cancelled').map(entry=>entry.orderId));
  return orders.slice().sort((a,b)=>String(b.dateOrdered||b.createdAt||'').localeCompare(String(a.dateOrdered||a.createdAt||''))||String(a.id||'').localeCompare(String(b.id||''))).map(order=>{
-  const scheduled=panels.filter(panel=>matches(order,panel)),metalwork=records.filter(record=>record.kind==='metalwork'&&matches(order,record));
+  const scheduled=panels.filter(panel=>!isCncAggregate(panel)&&matches(order,panel)),metalwork=records.filter(record=>record.kind==='metalwork'&&matches(order,record));
   const nonPanel=scheduled.length===0&&normalized(order.orderType)!==''&&normalized(order.orderType)!=='panels';
   const stage=value=>nonPanel?'n/a':value;
   const production=panelLoadView({panelIds:scheduled.map(p=>p.id),status:'waiting'},scheduled,records);
@@ -52,7 +53,7 @@ export function buildSiteOrderRows(orders,panels=[],records=[],loads=[],stock=[]
   const orderLoads=loads.filter(load=>matches(order,load)),coated=orderLoads.filter(load=>(load.legs||[]).some(leg=>leg.destinationType==='powder_coaters'));
   const sentIds=new Set(coated.flatMap(load=>load.panelIds||[]));
   // Coating stages apply to milled panels and any panels actually sent to PC.
-  const coatingPanels=scheduled.filter(panel=>panelRequiresPowderCoating(panel,stock)||sentIds.has(panel.id));
+  const coatingPanels=scheduled.filter(panel=>isCncUsable(panel)&&(panelRequiresPowderCoating(panel,stock)||sentIds.has(panel.id)));
   const sentToPc=every(coatingPanels,panel=>sentIds.has(panel.id));
   const finalIds=new Set(coated.filter(load=>load.coatingCompleted&&load.finalQa).flatMap(load=>load.panelIds||[]));
   const finalQa=every(coatingPanels,panel=>finalIds.has(panel.id));
@@ -60,7 +61,7 @@ export function buildSiteOrderRows(orders,panels=[],records=[],loads=[],stock=[]
   const cancelled=normalized(order.status)==='cancelled';
   const dispatchNotes=[...new Set(orderLoads.map(load=>(load.legs||[]).slice().reverse().map(leg=>String(leg.notes||"").trim()).find(Boolean)).filter(Boolean))].join("; ");
   const partDispatched=order.status!=='dispatched'&&(!!order.dispatches?.length||!!order.gateComponents?.shipments?.length||orderLoads.some(load=>load.status==='dispatched_to_site')&&!every(orderLoads,load=>load.status==='dispatched_to_site'));
-  const notes=dispatchNotes||String(order.dispatches?.at(-1)?.notes||'').trim()||[partDispatched?'Part dispatched — balance outstanding':'',cancelled?'Order cancelled':'',exemptCount?`QA not required for ${exemptCount} ${exemptCount===1?'panel':'panels'}`:'',coated.some(load=>load.status==='at_powder_coaters')?'At powder coaters':'',coated.some(load=>load.coatingCompleted&&!load.finalQa)?'Awaiting final QA after coating':'',(order.status==='dispatched'||every(orderLoads,load=>load.status==='dispatched_to_site'))?'Dispatched to site':''].filter(Boolean).join('; ');
+  const notes=dispatchNotes||String(order.dispatches?.at(-1)?.notes||'').trim()||[partDispatched?'Part dispatched — balance outstanding':'',cancelled?'Order cancelled':'',scheduled.some(isCncUnusable)&&!production.qaComplete?'Awaiting CNC recut completion / QA':'',exemptCount?`QA not required for ${exemptCount} ${exemptCount===1?'panel':'panels'}`:'',coated.some(load=>load.status==='at_powder_coaters')?'At powder coaters':'',coated.some(load=>load.coatingCompleted&&!load.finalQa)?'Awaiting final QA after coating':'',(order.status==='dispatched'||every(orderLoads,load=>load.status==='dispatched_to_site'))?'Dispatched to site':''].filter(Boolean).join('; ');
   const gate=isGateOrder(order),manual=gate?gateProductionStages(order):null;
   const gateFlags=gate?Object.fromEntries(GATE_STAGES.map(([key,label])=>[label==='Fabricated / QA'?'QA':label,manual[key]==='complete'?'✓':manual[key]==='not_applicable'?'n/a':'-'])):{};
   if(gate)gateFlags['Ready for dispatch']=tick(!cancelled&&['completed','dispatched'].includes(normalized(order.status))&&manual.readyForDispatch==='complete');

@@ -4,6 +4,7 @@ import {cncDuplicateKey} from './cnc-input.js';
 import {validateRecord,validateOffcutCreations,offcutStockKey} from './inventory.js';
 import {matchesSiteOrder} from './site-orders-excel.js';
 import {prepareCncStickerUndoQa} from './cnc-sticker-review.js';
+import {hasCncRecutProtection} from './cnc-recut-write-guard.js';
 const clean=value=>String(value??'').trim();
 const sheetKey=panel=>JSON.stringify(JSON.parse(cncDuplicateKey(panel)).slice(0,3));
 const stockType=panel=>panel.stockItemType||'variant';
@@ -13,6 +14,7 @@ function planUndo(store,body){
  const panels=store.read('app:cncPanels',[]),panel=panels.find(value=>value.id===body.panelId);
  check(panel,'CNC panel not found',404);
  check(panel.status==='completed','This panel is no longer marked as cut. Refresh the tracker.',409);
+ check(!hasCncRecutProtection(panel),'This cut belongs to CNC recut or consumed-stock history and cannot be undone. Preserve its physical cutting history.',409);
  check(panel.completedAt&&panel.completedAt===body.expectedCompletedAt,'This completion changed. Refresh the tracker.',409);
  const origin=store.sql.exec("SELECT id,payload,revision FROM mutations WHERE EXISTS (SELECT 1 FROM json_each(mutations.payload) AS entry WHERE json_extract(entry.value,'$.field')='cncPanels' AND json_extract(entry.value,'$.id')=? AND json_extract(entry.value,'$.before.status')='pending' AND json_extract(entry.value,'$.after.status')='completed') ORDER BY revision DESC LIMIT 1",panel.id).toArray()[0];
  check(origin,'The original completion history is unavailable; this older cut cannot be undone automatically.',409);
@@ -20,6 +22,7 @@ function planUndo(store,body){
  check(selected&&sheetKey(selected.after)===sheetKey(panel),'The original completion no longer matches this panel.',409);
  const batch=changes.filter(change=>isCompletion(change)&&change.after.completedAt===stamp&&sheetKey(change.after)===sheetKey(panel));
  const ids=new Set(batch.map(change=>change.id)),targets=panels.filter(value=>ids.has(value.id));
+ check(!targets.some(hasCncRecutProtection),'A panel in this completion belongs to CNC recut or consumed-stock history. Preserve the physical cutting history of the whole completion.',409);
  check(targets.length===ids.size&&targets.every(value=>value.status==='completed'&&value.completedAt===panel.completedAt),'Another panel in this completion changed. Refresh the tracker.',409);
  const qa=store.read('qa-checks',[]),stickerQa=prepareCncStickerUndoQa(store,origin.id,panels,qa,ids);
  check(!qa.some(record=>ids.has(record.id)&&!stickerQa.allowed.has(record.id)&&(record.latest||record.history?.length||record.photoAdditions?.length||record.qaExemptionHistory?.length||record.qaReset||record.qaResetHistory?.length||record.replacementId||record.remakeOf||['approved','recut','replaced'].includes(record.status))),'QA has already been recorded for this cut. Review the QA record before undoing it.',409);

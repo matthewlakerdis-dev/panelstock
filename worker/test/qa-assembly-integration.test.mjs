@@ -54,3 +54,13 @@ test('shipped-aware QA projection preserves ordinary exemption restrictions and 
  store.docs['qa-checks']=[];assert.equal(store.qaItemsFor(actor,{migrate:false}).items[0].qaExemptionEligible,false);
  const cap=panel('cap'),assemblyStore=fixture([main,cap],[grant(cap)]);assemblyStore.docs['panel-dispatch-loads']=[{...load,panelIds:['main','cap']}];const component=assemblyStore.qaItemsFor(actor,{migrate:false}).items.find(row=>row.id==='cap');assert.equal(component.status,'included_with_main');assert.equal(component.qaExemptionEligible,false);assert.equal(component.qaExemptionRevocable,false);assert.equal(component.qaResolved,false);
 });
+
+test('a CNC recut component requires fresh main acceptance and current QA can replace an old exemption without losing its history',async()=>{
+ const main=panel('main'),oldCap=panel('old-cap',{panelNumber:'P-5 EP-L',cncUnusable:{requestId:'recut-cap-request-001',at:'2026-11-22T10:00:00Z',by:'Cutter',reason:'Unusable',},cncReplacementId:'new-cap'}),newCap=panel('new-cap',{panelNumber:'P-5 EP-L',completedAt:'2026-11-23T10:00:00Z',cncRecutRequestId:'recut-cap-request-001',cncRecutOf:'old-cap'});
+ const previous={id:main.id,kind:'panel',status:'not_required',latest:null,history:[],qaExemption:{id:'old-main-exemption',at:'2026-11-21T10:00:00Z',by:'admin',cutAt:cut,productionSignature:exemption.qaProductionSignature(main)},qaExemptionHistory:[{id:'old-exemption-event',action:'grant',reason:'Original assembly requirement'}]};
+ const store=fixture([main,oldCap,newCap],[previous]),queue=store.qaItemsFor(actor,{migrate:false}),item=queue.items.find(value=>value.id==='main');
+ assert.equal(item.status,'awaiting');assert.equal(item.qaResolved,false);assert.equal(item.qaExemption.active,false);assert.equal(queue.items.some(value=>value.id===oldCap.id),false);
+ const body={...form(store),panelArea:{method:'manual',areaM2:3},cutAt:cut,expectedAreaRevision:3,expectedAttemptId:null};
+ const result=await store.submitQaCheck(body,{username:'QA operator',tasks:{'factory.qa':true}});assert.equal(result.body.item.status,'approved');assert.equal(result.body.item.qaResolved,true);
+ const saved=store.docs['qa-checks'].find(value=>value.id==='main');assert.equal(saved.qaExemption,null);assert.deepEqual(saved.qaExemptionHistory,previous.qaExemptionHistory);assert.equal(saved.latest.assemblyQa.caps[0].id,newCap.id);assert.equal(saved.latest.panelArea.areaM2,3);
+});
