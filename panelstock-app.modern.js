@@ -16508,7 +16508,7 @@ function compareCncOrders(a, b) {
     if (isAdmin && panelToEdit) return h(CncPanelEdit,{panel:panelToEdit,variants,offcuts,cncPanels,onSave:onEditPanel,onClose:()=>setPanelToEdit(null)});
     if (isAdmin && addOpen) return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "px-4 pt-4", children: [h("div",{className:"mb-2 flex justify-end"},h("button",{type:"button",onClick:()=>{setAddOpen(false);setPdfImportOpen(true);},className:"flex items-center justify-center gap-1 border border-slate-300 bg-white rounded-lg py-2 px-3 text-xs font-semibold text-slate-700"},[h(Upload,{size:14})," Import CNC PDF"])), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SectionTitle, { icon: CncRouterIcon, title: "Schedule CNC panels", subtitle: "Schedule one or more panels against a selected material." }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CncBulkForm, { variants, offcuts, cncPanels, onSave: onAddPanelsBulk, onClose: () => setAddOpen(false) })] });
     if (isAdmin && backfillOpen) return h(CncDimensionBackfill, { panels: cncPanels, onSave: onBackfillDimensions, onClose: () => setBackfillOpen(false) });
-    const groupToggle = h("button", { type: "button", onClick: () => setGroupExpansion(previous => ({ revision: previous.revision + 1, expanded: !previous.expanded })), className: "inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50" },
+    const groupToggle = h("button", { type: "button", onClick: () => setGroupExpansion(previous => ({ revision: previous.revision + 1, expanded: !previous.expanded })), style: { minHeight: 44 }, className: "inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50" },
       h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true, focusable: false }, h("path", { d: groupExpansion.expanded ? "m7 4 5 5 5-5M7 20l5-5 5 5" : "m7 9 5-5 5 5M7 15l5 5 5-5" })),
       h("span", null, groupExpansion.expanded ? "Collapse all" : "Open all"));
     return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "px-4 pt-4", children: [
@@ -16539,7 +16539,7 @@ function compareCncOrders(a, b) {
           ")"
         ] })
       ] }),
-        h("div", { role: "group", "aria-label": "CNC tracker group controls", className: "ml-auto flex shrink-0 items-center justify-end" }, groupToggle)
+        h("div", { role: "group", "aria-label": "CNC tracker group controls", style: { marginLeft: "auto" }, className: "ml-auto flex shrink-0 items-center justify-end" }, groupToggle)
       ] }),
         isAdmin&&typeof onPrintOffcutLabels==="function"&&view==="pending"&&h("button",{type:"button",disabled:!filtered.some(panel=>Array.isArray(panel.pendingOffcuts)?panel.pendingOffcuts.length:panel.pendingOffcut),onClick:()=>onPrintOffcutLabels(filtered),className:"flex items-center gap-1.5 text-sm font-medium text-slate-600 border border-slate-300 bg-white rounded-lg px-3 py-2 hover:bg-slate-50"},"Print offcut labels"),
       filtered.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(EmptyState, { text: view === "pending" ? "No panels currently scheduled for the CNC." : "No completed panels yet." }),
