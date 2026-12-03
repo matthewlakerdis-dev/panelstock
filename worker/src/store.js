@@ -1594,7 +1594,10 @@ export class InventoryStore extends DurableObject {
   readProductionAreaOptions() {
     return productionAreaOptions(this.readPublicCnc(),this.read('orders',[]).filter(isGateOrder));
   }
-  readPublicCncExcelData(includeGates=false,includeFabrication=false,qaRecords,scope) {
+  readProjectProductionAreaData() {
+    return this.readPublicCncExcelData(false,true,undefined,undefined,true);
+  }
+  readPublicCncExcelData(includeGates=false,includeFabrication=false,qaRecords,scope,includeProject=false) {
     // Project large panel records before RPC; one read supplies a complete report.
     const panels=this.readPublicCnc();
     const selected=scope?panels.filter(panel=>matchesProductionAreaScope(panel.jobReference,panel.orderNumber,scope)):panels;
@@ -1605,6 +1608,10 @@ export class InventoryStore extends DurableObject {
       const fabrication=fabricationProductionReportRows(panels,qaRecords??this.readQaForDispatch(),readPanelAreas(this));
       const selectedIds=scope?new Set(selected.map(panel=>panel.id)):null;
       result.fabricationRows=selectedIds?fabrication.filter(row=>selectedIds.has(row.id)):fabrication;
+      if(includeProject){
+        const projects=new Map(panels.map(panel=>[panel.id,panel.jobReference]));
+        result.fabricationRows=result.fabricationRows.map(row=>({...row,project:projects.get(row.id)}));
+      }
     }
     return result;
   }

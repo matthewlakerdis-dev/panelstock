@@ -1,11 +1,12 @@
 import {createProductionAreaPdf} from './production-area-pdf.js';
 import {HttpError} from './security.js';
-import {CNC_COLUMNS, CNC_REPORT_PERIODS, buildCncReportRows} from './cnc-excel.js';
-import {buildXlsxBytes} from './reports.js';
+import {CNC_COLUMNS, CNC_REPORT_PERIODS, buildCncReportRows, reportDate} from './cnc-excel.js';
+import {buildXlsxBytes, splitDateTimeForExport} from './reports.js';
 import {SITE_ORDER_COLUMNS} from './site-orders-excel.js';
 
 const m2Reports = new Map(CNC_REPORT_PERIODS.flatMap(period =>
-  ['all', 'panels', 'gates'].map(product => [`m2-${period}-${product}`, {period, product}])
+  [...['all', 'panels', 'gates'].map(product => [`m2-${period}-${product}`, {period, product}]),
+    [`m2-projects-${period}`, {period, byProject:true}]]
 ));
 export const supportsAdminReportPdf = report => m2Reports.has(report);
 export const ADMIN_REPORT_IDS = new Set([
@@ -38,23 +39,59 @@ function periodStart(value, period) {
 }
 
 export function productionAreaPdfFilename(report, filters) {
-  const {period, product} = m2Reports.get(report);
+  const {period, product, byProject} = m2Reports.get(report);
   const from = filters.get('from'), to = filters.get('to');
   const productLabel = {all:'Panels-and-Gates', panels:'Panels', gates:'Gates'}[product];
   const grouping = {daily:'Daily', weekly:'Weekly', monthly:'Monthly'}[period];
   const range = from && to ? (from === to ? from : `${from}_to_${to}`)
     : from ? `From_${from}` : to ? `Through_${to}` : 'All-Periods';
+  if (byProject) return `Production-m2_Project-Summary_${grouping}_${range}.pdf`;
   const safeFilePart = value => value.normalize('NFKD').replace(/[^A-Za-z0-9-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,48);
   const project = filters.get('project')?.trim(), order = filters.get('order')?.trim();
   const scope = project ? '_Project-'+(safeFilePart(project)||'Selected')+(order?'_Order-'+(safeFilePart(order)||'Selected'):'') : '';
   return `Production-m2_${productLabel}_${grouping}_${range}${scope}.pdf`;
 }
 
-async function buildProductionAreaReport(store, {period, product}, filters) {
+const projectColumns = ['Project','CNC area (m²)','Fabrication area (m²)'];
+
+export function summarizeProjectProduction(rows, fabricationRows, period, start, end) {
+  const totals = new Map();
+  const grand = {Project:'Grand total',[projectColumns[1]]:0,[projectColumns[2]]:0};
+  function add(project, date, area, column) {
+    const parsed = reportDate(date);
+    if (!parsed || !Number.isFinite(area) || area <= 0) return;
+    if (period === 'weekly') parsed.setUTCDate(parsed.getUTCDate() - (parsed.getUTCDay()+6)%7);
+    if (period === 'monthly') parsed.setUTCDate(1);
+    const key = isoDate(parsed);
+    if ((start && key < start) || (end && key > end)) return;
+    const name=String(project??'').trim(), projectKey=name.toLowerCase();
+    if (!totals.has(projectKey)) totals.set(projectKey,{Project:name||'Unassigned project',[projectColumns[1]]:0,[projectColumns[2]]:0});
+    totals.get(projectKey)[column] += area;
+    grand[column] += area;
+  }
+  for(const row of rows){
+    if(row.Status==='Completed')add(row.Project,row['Date completed'],Number(row['Panel area (m²)']),projectColumns[1]);
+  }
+  for(const row of fabricationRows){
+    const area=Number(row.areaM2);
+    if(area<=99999)add(row.project,splitDateTimeForExport(row.completedAt).date,area,projectColumns[2]);
+  }
+  const data=[...totals.values()].sort((a,b)=>a.Project.localeCompare(b.Project,'en-AU',{numeric:true}));
+  return {data,grand};
+}
+
+async function buildProductionAreaReport(store, {period, product, byProject}, filters) {
   const from = filters.get('from'), to = filters.get('to');
   const start = from ? periodStart(from, period) : '';
   const end = to ? periodStart(to, period) : '';
   if (start && end && start > end) throw new HttpError(400, 'From must be on or before To.');
+  if(byProject){
+    const {rows,fabricationRows}=await store.readProjectProductionAreaData();
+    const {data,grand}=summarizeProjectProduction(rows,fabricationRows,period,start,end);
+    return filters.get('format')==='pdf'
+      ? createProductionAreaPdf({columns:projectColumns,data,grand,period,from,to,byProject})
+      : buildXlsxBytes([...data,grand].map(row=>({...row,Project:{text:row.Project}})),projectColumns);
+  }
   const project = filters.get('project')?.trim() || '', order = filters.get('order')?.trim() || '';
   if (order && !project) throw new HttpError(400, 'Choose a project before selecting an order.');
   if (project.length > 160 || order.length > 120) throw new HttpError(400, 'Invalid project or order.');
