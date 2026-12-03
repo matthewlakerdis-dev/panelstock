@@ -6,6 +6,13 @@ export const productionBookingStages=[
 ];
 export const productionBookingTaskTypes={stockOrder:'stock-order',drawnCnc:'drawing',cnc:'cnc',fabrication:'fabrication',powderCoating:'powder-coating',powderPickup:'powder-pickup',siteDelivery:'delivery'};
 const stageTypes=productionBookingTaskTypes;
+const stagesByTask=new Map(Object.entries(productionBookingTaskTypes).map(([stage,type])=>[type,stage]));
+export function productionStageForEntry(entry){
+ if(entry.productionPlanStage)return entry.productionPlanStage;
+ if(!entry.orderId||entry.isPlaceholder||entry.status==='cancelled')return null;
+ return stagesByTask.get(entry.scheduleType)||null;
+}
+
 const exclusionKey=orderId=>'production-plan-booking-exclusions:'+orderId;
 
 export function validateProductionBookingDefaults(input,people,previous={}){
@@ -43,7 +50,7 @@ export function syncProductionBookings(store,order,dates,actor,now,onlyStage){
  const settings=store.read('schedule-settings',{});
  const defaults=settings.productionBookingDefaults||{};
  const entries=store.read('schedule',[]);
- const linked=entry=>entry.orderId===order.id&&entry.productionPlanStage&&(!onlyStage||entry.productionPlanStage===onlyStage);
+ const linked=entry=>entry.orderId===order.id&&productionStageForEntry(entry)&&(!onlyStage||productionStageForEntry(entry)===onlyStage);
  const current=entries.filter(linked);
  const savedExclusions=store.read(exclusionKey(order.id),[]);
  if(!current.length&&!Object.keys(defaults).length&&!savedExclusions.length)return false;
@@ -52,17 +59,18 @@ export function syncProductionBookings(store,order,dates,actor,now,onlyStage){
  if(excluded.length!==savedExclusions.length)store.write(exclusionKey(order.id),excluded);
  const slotsToFill=new Set();
  const next=entries.filter(entry=>{
-  if(!linked(entry)||entry.productionPlanOverride||entry.status!=='planned')return true;
+  if(!linked(entry)||!entry.productionPlanStage||entry.productionPlanOverride||entry.status!=='planned')return true;
   const row=planned.get(entry.productionPlanStage);
   if(row?.date===entry.date&&(entry.productionPlanStage!=='siteDelivery'||(entry.productionPlanConfirmedTime||'')===(order.scheduledDeliveryTime||'')))return true;
   slotsToFill.add(entry.productionPlanStage);
   return false;
  });
  const people=new Map(store.scheduleAllPeople().filter(person=>person.kind!=='vehicle'&&(!settings.visibleUsernames||settings.visibleUsernames.includes(person.username))).map(person=>[person.username,person]));
- const occupiedStages=new Set(next.filter(entry=>entry.orderId===order.id&&entry.productionPlanStage).map(entry=>entry.productionPlanStage));
+ const occupiedStages=new Set(next.filter(entry=>entry.orderId===order.id&&productionStageForEntry(entry)).map(productionStageForEntry));
  // Reserve a confirmed delivery window before placing flexible production tasks.
  const bookingOrder=order.scheduledDeliveryTime?['siteDelivery',...productionBookingStages.slice(0,-1).map(([stage])=>stage)]:productionBookingStages.map(([stage])=>stage);
  for(const stage of bookingOrder){
+  if(onlyStage&&stage!==onlyStage)continue;
   const row=planned.get(stage),rule=defaults[stage],person=people.get(rule?.username);
   if(!row||!person||excluded.includes(stage)||occupiedStages.has(stage))continue;
   if(stage==='siteDelivery'&&next.some(entry=>entry.orderId===order.id&&entry.scheduleType==='delivery'&&entry.date===row.date&&entry.status!=='cancelled'))continue;
@@ -86,10 +94,10 @@ export function syncProductionBookings(store,order,dates,actor,now,onlyStage){
 }
 
 export function excludeProductionBooking(store,entry){
- if(!entry.productionPlanStage)return;
+ const stage=productionStageForEntry(entry);if(!stage)return;
  const key=exclusionKey(entry.orderId);
  const excluded=store.read(key,[]);
- if(!excluded.includes(entry.productionPlanStage))store.write(key,[...excluded,entry.productionPlanStage]);
+ if(!excluded.includes(stage))store.write(key,[...excluded,stage]);
 }
 
 export function removeProductionBookings(store,orderId){

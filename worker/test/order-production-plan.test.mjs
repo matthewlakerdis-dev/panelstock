@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {updateProductionPlanFromBooking,PLAN_STAGES,powderPickupDate,getProductionPlan,saveProductionPlan,productionPlanSchedule,removeProductionPlan,productionPlanDates,productionPlanSummaries} from '../src/order-production-plan.js';
+import {syncProductionPlanFromSchedule,updateProductionPlanFromBooking,PLAN_STAGES,powderPickupDate,getProductionPlan,saveProductionPlan,productionPlanSchedule,removeProductionPlan,productionPlanDates,productionPlanSummaries} from '../src/order-production-plan.js';
 
 const admin={username:'admin',isAdmin:true},manager={username:'manager',isAdmin:false,tasks:{'schedule.manage':true,'site.orders.view':true}},viewer={username:'viewer',tasks:{'site.orders.view':true,'schedule.view':true}};
 const order={id:'order',orderNumber:'3',project:'Synthetic project',projectId:'project',orderType:'Panels',status:'submitted',requestedBy:'requester',requestedDeliveryDate:'2026-11-30',scheduledDeliveryDate:'',scheduledDeliveryTime:'',items:[{quantity:2,description:'PANELS'}],manualDrawing:{drawn:false},updatedAt:'2026-11-19T00:00:00Z'};
@@ -148,4 +148,30 @@ test('Fabrication plans default to Order and Fabrication and opt into powder coa
  const next=f.body();next.stages=structuredClone(data.plan.stages);next.fabricationCoating='not_required';data=saveProductionPlan(f.store,'order',next,manager);assert.equal(data.plan.powderPickupDate,'');assert.equal(data.plan.stages.powderCoating.date,'');assert.equal(data.plan.stages.fabrication.date,'2026-11-23');assert.deepEqual(data.summary.milestones.map(row=>row.stage),['stockOrder','fabrication']);assert.deepEqual(f.store.read('schedule',[]).filter(row=>row.status!=='cancelled').map(row=>row.productionPlanStage),['fabrication']);
  const oldClient=f.body();oldClient.stages=structuredClone(data.plan.stages);assert.equal(saveProductionPlan(f.store,'order',oldClient,manager).plan.fabricationCoating,'not_required');
  for(const choice of ['bad',true,0])assert.throws(()=>saveProductionPlan(f.store,'order',{...f.body(),fabricationCoating:choice},manager),/whether Fabrication/);
+});
+
+test('a manual pickup locks its selected date even when it initially matches the calculated date',()=>{
+ const f=bookedPlan(),before=getProductionPlan(f.store,'order',manager),entry={id:'manual-pickup',orderId:'order',scheduleType:'powder-pickup',assignedUsername:'manager',date:before.plan.powderPickupDate,status:'planned'};
+ f.store.ctx.storage.transactionSync(()=>{f.store.write('schedule',[...f.store.read('schedule',[]),entry]);syncProductionPlanFromSchedule(f.store,entry,manager);});
+ assert.equal(f.store.read('production-plan:order').powderPickupDateOverride,entry.date);
+});
+test('failure while persisting a new manual plan rolls back both the booking and the plan',()=>{
+ const f=fixture(),entry={id:'manual',orderId:'order',scheduleType:'fabrication',date:'2026-12-07',assignedUsername:'manager',status:'planned'};f.store.fail='production-plan-index';
+ assert.throws(()=>f.store.ctx.storage.transactionSync(()=>{f.store.write('schedule',[entry]);syncProductionPlanFromSchedule(f.store,entry,manager);}),/Storage failed/);
+ assert.deepEqual(f.store.read('schedule',[]),[]);assert.equal(f.store.read('production-plan:order',null),null);assert.deepEqual(f.store.read('production-plan-index',[]),[]);
+});
+
+test('manually booking powder coating activates the coating step on a Fabrication order',()=>{
+ const f=fixture(),entry={id:'manual-send',orderId:'order',scheduleType:'powder-coating',date:'2026-12-11',assignedUsername:'manager',status:'planned'};
+ f.store.write('orders',f.store.read('orders').map(row=>({...row,orderType:'Fabrication'})));
+ f.store.ctx.storage.transactionSync(()=>{f.store.write('schedule',[entry]);assert.equal(syncProductionPlanFromSchedule(f.store,entry,manager),true);});
+ const data=getProductionPlan(f.store,'order',manager);assert.equal(data.plan.fabricationCoating,'required');assert.equal(data.plan.stages.powderCoating.date,entry.date);
+});
+
+test('booking one manual task does not fill unrelated automatic stage slots',()=>{
+ const f=fixture(),body=f.body();body.stages.fabrication.date='2026-12-07';saveProductionPlan(f.store,'order',body,admin);
+ f.store.write('schedule-settings',{startHour:6,endHour:18,productionBookingDefaults:{fabrication:{username:'manager',durationMinutes:60},cnc:{username:'manager',durationMinutes:60}}});
+ const entry={id:'manual-cnc',orderId:'order',scheduleType:'cnc',date:'2026-12-08',assignedUsername:'manager',status:'planned'};
+ f.store.ctx.storage.transactionSync(()=>{f.store.write('schedule',[entry]);syncProductionPlanFromSchedule(f.store,entry,admin);});
+ assert.equal(f.store.read('schedule').length,1);assert.equal(f.store.read('schedule')[0].id,entry.id);assert.equal(getProductionPlan(f.store,'order',admin).plan.stages.fabrication.date,'2026-12-07');
 });
