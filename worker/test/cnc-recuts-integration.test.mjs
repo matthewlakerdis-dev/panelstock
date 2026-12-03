@@ -31,7 +31,7 @@ async function schedule(request,id='replacement'){
 const change=(field,before,after)=>({field,id:after?.id||before.id,before,after});
 async function completeReplacement(id){
  const current=(await api('/data',undefined,cutter)).body,p=current.cncPanels.find(value=>value.id===id),item=current.variants.find(value=>value.id===p.stockItemId),at=new Date().toISOString();assert.ok(p&&p.status==='pending');
- const dispatch={id:randomUUID(),type:'dispatch',source:'cnc',itemType:'variant',sku:item.sku,qty:1,timestamp:at,ref:p.jobReference,customer:'CNC',orderNumber:p.orderNumber,sheetNumber:p.sheetNumber,panelIds:[p.panelNumber],color:item.color,material:item.material,thickness:item.thickness,width:item.width,height:item.height,desc:'Completed replacement CNC sheet'},activity={id:randomUUID(),type:'cnc',timestamp:at,desc:'Completed replacement panel',qty:''};
+ const dispatch={id:randomUUID(),type:'dispatch',source:'cnc',itemType:'variant',sku:item.sku,qty:1,timestamp:at,ref:p.jobReference,customer:'CNC',orderNumber:p.orderNumber,sheetNumber:p.sheetNumber,panelIds:[p.panelNumber],panelRecordIds:[p.id],color:item.color,material:item.material,thickness:item.thickness,width:item.width,height:item.height,desc:'Completed replacement CNC sheet'},activity={id:randomUUID(),type:'cnc',timestamp:at,desc:'Completed replacement panel',qty:''};
  const body={mutationId:randomUUID(),restoreEpoch:current.restoreEpoch,changes:[change('cncPanels',p,{...p,status:'completed',completedAt:at,completedBy:'cutter',offcutOutcome:'none',offcutDetails:null,savedOffcuts:[]}),change('variants',item,{...item,qty:item.qty-1}),change('transactions',null,dispatch),change('transactions',null,activity)]};
  const result=await api('/mutations',body,cutter);assert.equal(result.status,200,JSON.stringify(result.body));return body;
 }
@@ -92,4 +92,16 @@ test('approving an exact CNC replacement does not resolve a different failed QA 
  const approved=await passQa('new-copy-two');assert.equal(approved.status,200,JSON.stringify(approved.body));
  const records=await read('qa-checks');assert.deepEqual(records.find(record=>record.id==='qa-failed'),unrelated);assert.equal(records.find(record=>record.id==='new-copy-two').remakeOf,undefined);
  assert.equal((await read('app:cncPanels')).find(value=>value.id==='new-copy-two').copyNumber,2);assert.equal((await queue()).items[0].status,'closed');
+});
+
+test('an old cached status-only client cannot complete a new recut without its stock movement or forward it to QA',async()=>{
+ await reset();const request=(await report()).result.items[0];await schedule(request);
+ const data=(await api('/data',undefined,cutter)).body,replacement=data.cncPanels.find(panel=>panel.id==='replacement'),beforePanels=await read('app:cncPanels'),beforeStock=await read('app:variants'),beforeTransactions=await read('app:transactions');
+ for(const outcome of [{},{offcutOutcome:'none',offcutDetails:null,savedOffcuts:[]}]){
+  const at=new Date().toISOString(),after={...replacement,status:'completed',completedAt:at,completedBy:'cutter',...outcome},activity={id:randomUUID(),type:'cnc',timestamp:at,qty:'',desc:'Old cached single-panel completion'};
+  const result=await api('/mutations',{mutationId:randomUUID(),restoreEpoch:data.restoreEpoch,changes:[change('cncPanels',replacement,after),change('transactions',null,activity)]},cutter);
+  assert.equal(result.status,409,JSON.stringify(result.body));assert.deepEqual(await read('app:cncPanels'),beforePanels);assert.deepEqual(await read('app:variants'),beforeStock);assert.deepEqual(await read('app:transactions'),beforeTransactions);
+ }
+ assert.equal((await queue()).items[0].status,'scheduled');assert.equal((await api('/qa/queue')).body.items.some(item=>item.id==='replacement'),false);assert.equal((await passQa('replacement')).status,404);
+ await completeReplacement('replacement');assert.equal((await read('app:variants'))[0].qty,3);assert.equal((await queue()).items[0].status,'awaiting_qa');
 });
