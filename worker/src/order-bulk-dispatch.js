@@ -7,6 +7,7 @@ import {dispatchBalances} from './partial-dispatch.js';
 import {panelLoadView,splitPanelDispatch,panelRequiresPowderCoating} from './panel-dispatch.js';
 import {matchesSiteOrder} from './site-orders-excel.js';
 import {migrateQaRecords} from './qa-status.js';
+import {recordedPanelDispatch,reconcilePanelDispatch} from './order-dispatch-reconciliation.js';
 
 export const MAX_BULK_ORDERS=20;
 const requestId=value=>typeof value==='string'&&/^[a-zA-Z0-9-]{16,100}$/.test(value);
@@ -33,7 +34,7 @@ function staging(store,batchId,sharedSnapshots=null){
   notify:{value:(...args)=>notifications.push(structuredClone(args))},
   ordersWithDrawingProgress:{value:()=>read('orders',[]).filter(order=>order.id===focused)}
  });
- return {store:staged,snapshots,writes,audits,notifications,pushes,liveRead,focus:id=>{focused=id;}};
+ return {store:staged,snapshots,writes,audits,notifications,pushes,liveRead,batchId,focus:id=>{focused=id;}};
 }
 function source(store,order){
  const result={order};
@@ -74,9 +75,13 @@ function dispatchPanelOrder(stage,order,details,actor,selection={}){
   store.audit(actor.username,'panel-load-dispatch',{loadId:sent.id,project:sent.project,orderNumber:sent.orderNumber,status:sent.status});
  }
 }
-function prepareOrder(stage,order,details,actor,selection={}){
+function prepareOrder(stage,order,details,actor,selection={},action='dispatch'){
  const store=stage.store;stage.focus(order.id);
  check(!['cancelled','dispatched'].includes(order.status),'This order is already dispatched or cancelled',409);
+ if(action==='reconcile'){
+  check(!Object.keys(selection).length,'Existing deliveries cannot be closed as a new part delivery',409);
+  reconcilePanelDispatch(store,order,actor,stage.batchId);return;
+ }
  const expected=isPanelOrder(order)?'panelIds':order.gateComponents?'componentIds':'lines';
  check(!Object.keys(selection).length||Object.hasOwn(selection,expected),'Delivery selection does not match the order type');
  if(isPanelOrder(order)){
@@ -105,7 +110,12 @@ export async function previewOrderDispatchBatch(store,body,actor){
   const order=orders.find(value=>value.id===id);if(!order){rows.push({id,eligible:false,reason:'Order no longer exists',items:[]});continue;}
   const stage=staging(store,'preview',sharedSnapshots),original=source(stage.store,order),reviewToken=await digest(JSON.stringify(original));
   const row={id,orderNumber:order.orderNumber,project:order.project,orderType:order.orderType,status:order.status,selectionType:isPanelOrder(order)?'panelIds':order.gateComponents?'componentIds':'lines',expectedUpdatedAt:order.updatedAt||order.createdAt||'',reviewToken,destination:siteAddress(stage.store,order),items:remainingItems(stage.store,order),requiresPhoto:!!order.gateComponents&&store.qaSettings().requireDispatchPhoto===true};
-  try{prepareOrder(stage,order,{destination:row.destination||'Preview destination',transport:'Preview vehicle',driver:'Preview driver',notes:'',photo:row.requiresPhoto?'data:image/png;base64,aA==':''},actor);rows.push({...row,eligible:true,reason:''});}
+  try{
+   if(actor.isAdmin===true&&isPanelOrder(order)&&original.loads.length&&original.loads.every(load=>load.status==='dispatched_to_site')){
+    const evidence=recordedPanelDispatch(stage.store,order);row.action='reconcile';row.history=evidence.summary;row.selectionType=null;row.requiresPhoto=false;row.items=evidence.panels.map(panel=>({quantity:1,description:'Sheet '+(panel.sheetNumber||'—')+' · Panel '+(panel.panelNumber||panel.id)}));
+   }
+   prepareOrder(stage,order,{destination:row.destination||'Preview destination',transport:'Preview vehicle',driver:'Preview driver',notes:'',photo:row.requiresPhoto?'data:image/png;base64,aA==':''},actor,{},row.action);rows.push({...row,eligible:true,reason:''});
+  }
   catch(error){rows.push({...row,eligible:false,reason:error.message||'Review this order before dispatch'});}
  }
  return {ok:true,orders:rows,maxOrders:MAX_BULK_ORDERS,...store.dispatchDefaults()};
@@ -121,13 +131,14 @@ function deliverySelection(row){
 }
 function dispatchBatchRequest(body){
  check(requestId(body.mutationId),'A batch request ID is required');const ids=selection(body.orders);
- const details={transport:text(body.transport,'Vehicle',300,true),driver:text(body.driver,'Driver',300,true),notes:text(body.notes,'Notes',5000),photo:String(body.photo||'')};
+ const newDelivery=body.orders.some(row=>row.action!=='reconcile');
+ const details={transport:text(body.transport,'Vehicle',300,newDelivery),driver:text(body.driver,'Driver',300,newDelivery),notes:text(body.notes,'Notes',5000),photo:String(body.photo||'')};
  check(!details.photo||details.photo.length<=300000&&/^data:image\/(jpeg|png|webp);base64,[a-zA-Z0-9+/=]+$/.test(details.photo),'Choose a smaller dispatch photo');
- const entries=body.orders.map(row=>{check(row&&typeof row==='object'&&typeof row.expectedUpdatedAt==='string'&&/^[a-f0-9]{64}$/.test(row.reviewToken||''),'Review each order before dispatch');return{id:row.id,expectedUpdatedAt:row.expectedUpdatedAt,reviewToken:row.reviewToken,destination:text(row.destination,'Site address',300,true),...deliverySelection(row)};});
+ const entries=body.orders.map(row=>{check(row&&typeof row==='object'&&typeof row.expectedUpdatedAt==='string'&&/^[a-f0-9]{64}$/.test(row.reviewToken||''),'Review each order before dispatch');check(row.action===undefined||['dispatch','reconcile'].includes(row.action),'Choose a supported order action');return{id:row.id,expectedUpdatedAt:row.expectedUpdatedAt,reviewToken:row.reviewToken,destination:text(row.destination,'Site address',300,row.action!=='reconcile'),...(row.action==='reconcile'?{action:'reconcile'}:{}),...deliverySelection(row)};});
  const signature=JSON.stringify({details,orders:entries.slice().sort((a,b)=>a.id.localeCompare(b.id))}),key='order-dispatch-batch:'+body.mutationId;
  return {ids,details,entries,signature,key};
 }
-function dispatchBatchReplay(store,actor,existing,{signature,ids}){check(existing.by===actor.username&&existing.signature===signature,'This batch request was already used with different details',409);return{ok:true,idempotent:true,orderIds:ids,partialOrderIds:existing.partialOrderIds||[],orders:store.read('orders',[]).filter(order=>ids.includes(order.id))};}
+function dispatchBatchReplay(store,actor,existing,{signature,ids}){check(existing.by===actor.username&&existing.signature===signature,'This batch request was already used with different details',409);return{ok:true,idempotent:true,orderIds:ids,partialOrderIds:existing.partialOrderIds||[],reconciledOrderIds:existing.reconciledOrderIds||[],orders:store.read('orders',[]).filter(order=>ids.includes(order.id))};}
 export function dispatchOrderBatchStatus(store,body,actor){access(store,actor);const request=dispatchBatchRequest(body),existing=store.read(request.key);return existing?{state:'committed',result:dispatchBatchReplay(store,actor,existing,request)}:{state:'unknown'};}
 export async function dispatchOrderBatch(store,body,actor){
  access(store,actor);const request=dispatchBatchRequest(body),{ids,details,entries,signature,key}=request,replay=existing=>dispatchBatchReplay(store,actor,existing,request);
@@ -135,7 +146,8 @@ export async function dispatchOrderBatch(store,body,actor){
  const stage=staging(store,body.mutationId),orders=stage.store.read('orders',[]),originals=entries.map(row=>{const order=orders.find(value=>value.id===row.id);check(order,'Order no longer exists; review the batch again',409);check(!orderConflict(order,row),'An order changed; review the batch again',409);return{row,order,source:source(stage.store,order)};});
  const tokens=await Promise.all(originals.map(value=>digest(JSON.stringify(value.source))));
  originals.forEach((value,index)=>check(value.row.reviewToken===tokens[index],'Production, quantities or QA changed; review the batch again',409));
- for(const {row,order} of originals)prepareOrder(stage,order,{...details,destination:row.destination},actor,deliverySelection(row));
+ for(const {row,order} of originals)prepareOrder(stage,order,{...details,destination:row.destination},actor,deliverySelection(row),row.action);
+ const reconciledOrderIds=entries.filter(row=>row.action==='reconcile').map(row=>row.id);
  const partialOrderIds=stage.store.read('orders',[]).filter(order=>ids.includes(order.id)&&order.status!=='dispatched').map(order=>order.id);
  for(const args of stage.notifications)store.notify.apply(stage.store,args);
  let duplicate=false;
@@ -144,9 +156,9 @@ export async function dispatchOrderBatch(store,body,actor){
   for(const [name,snapshot] of stage.snapshots)check(JSON.stringify(stage.liveRead(name,snapshot.fallback))===snapshot.serialized,'Orders or production changed; review the batch again',409);
   for(const [name,value] of stage.writes)store.write(name,value);
   for(const args of stage.audits)store.audit(...args);
-  store.write(key,{by:actor.username,at:new Date().toISOString(),signature,orderIds:ids,partialOrderIds});
-  store.audit(actor.username,'order-batch-dispatched',{batchId:body.mutationId,orderIds:ids});
+  store.write(key,{by:actor.username,at:new Date().toISOString(),signature,orderIds:ids,partialOrderIds,reconciledOrderIds});
+  store.audit(actor.username,reconciledOrderIds.length===ids.length?'order-batch-reconciled':'order-batch-dispatched',{batchId:body.mutationId,orderIds:ids,reconciledOrderIds});
  });
  if(!duplicate&&stage.pushes.length)store.ctx.waitUntil(Promise.all(stage.pushes.map(item=>store.sendPush(item))));
- return {ok:true,idempotent:duplicate,orderIds:ids,partialOrderIds,orders:store.read('orders',[]).filter(order=>ids.includes(order.id))};
+ return {ok:true,idempotent:duplicate,orderIds:ids,partialOrderIds,reconciledOrderIds,orders:store.read('orders',[]).filter(order=>ids.includes(order.id))};
 }
