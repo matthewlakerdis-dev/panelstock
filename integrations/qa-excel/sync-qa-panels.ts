@@ -2,7 +2,7 @@
  * PanelStock factory QA colours for a Panel Tracker workbook.
  * Power Automate supplies the project-scoped JSON as a string. This script
  * uses conditional formatting so the workbook's VBA status fills stay intact.
- * Updated 2026-12-03: keep Excel API objects out of plain planning records.
+ * Updated 2026-12-03: cache worksheet reads and calculate QA helpers only.
  */
 interface QaRow {
   panelId: string;
@@ -146,6 +146,15 @@ function main(workbook: ExcelScript.Workbook, qaJson: string, expectedProject: s
   const panelsSheet = workbook.getWorksheet('PANELS');
   const mapSheet = workbook.getWorksheet('PANEL MAP');
   requireValue(!!panelsSheet && !!mapSheet, 'This workbook needs the PANELS and PANEL MAP tracker sheets.');
+  const panelsSheetName = panelsSheet.getName();
+  const panelsReference = quotedSheet(panelsSheetName);
+  // Office API reads can synchronize with Excel. Cache names once, and keep
+  // the per-panel mapping and formula loops entirely in plain local data.
+  const worksheetNames = new Map<string, string>();
+  for (const sheet of workbook.getWorksheets()) {
+    const name = sheet.getName();
+    worksheetNames.set(name.toUpperCase(), name);
+  }
   const panels = readGrid(panelsSheet), mapping = readGrid(mapSheet);
   requireValue(normalized(at(panels, 2, 0)) === 'ID' && normalized(at(panels, 2, 11)) === 'ON TRUCK' &&
     normalized(at(panels, 2, 12)) === 'INSTALLED' && normalized(at(panels, 2, 13)) === 'FAILED QA',
@@ -167,12 +176,14 @@ function main(workbook: ExcelScript.Workbook, qaJson: string, expectedProject: s
     if (!sheetName && !id && !address && !panelRow) continue;
     requireValue(!!sheetName && !!id && Number.isInteger(panelRow) && panelRow >= 4 && normalized(at(panels, panelRow - 1, 0)) === id,
       'PANEL MAP has a panel ID or row that does not match PANELS.');
-    const sheet = workbook.getWorksheet(sheetName);
-    requireValue(!!sheet, 'PANEL MAP names an unavailable elevation sheet.');
-    const actualSheetName = sheet.getName();
+    const actualSheetName = worksheetNames.get(sheetName.toUpperCase());
+    requireValue(!!actualSheetName, 'PANEL MAP names an unavailable elevation sheet.');
     requireValue(!['PANELS', 'PANEL MAP', QA_SHEET].includes(actualSheetName), 'PANEL MAP names an unavailable elevation sheet.');
     const position = cellPosition(address);
-    if (!grids.has(actualSheetName)) grids.set(actualSheetName, readGrid(sheet));
+    if (!grids.has(actualSheetName)) {
+      const sheet = workbook.getWorksheet(actualSheetName);
+      grids.set(actualSheetName, readGrid(sheet));
+    }
     requireValue(normalized(at(grids.get(actualSheetName), position.row, position.column)) === id,
       'PANEL MAP label ' + sheetName + '!' + address + ' does not match its panel ID.');
     const key = actualSheetName + '!' + address, previous = usedLabels.get(key);
@@ -201,7 +212,7 @@ function main(workbook: ExcelScript.Workbook, qaJson: string, expectedProject: s
 
   const plans: RulePlan[] = [];
   const lastPanelRow = panelRows.reduce((last, item) => Math.max(last, item.row), 4);
-  plans.push({ sheetName: panelsSheet.getName(), address: 'A4:A' + lastPanelRow, anchor: 'A4' });
+  plans.push({ sheetName: panelsSheetName, address: 'A4:A' + lastPanelRow, anchor: 'A4' });
   // Keep planning data plain. Office Scripts cannot alias Excel API objects
   // through custom object properties; resolve each worksheet at the API call.
   for (const name of grids.keys()) {
@@ -248,8 +259,8 @@ function main(workbook: ExcelScript.Workbook, qaJson: string, expectedProject: s
   }
   qaSheet.getRange('H6:I6').setValues([['Normalised workbook panel ID', 'Site status takes priority']]);
   const helperRows = panelRows.map(item => [
-    '=UPPER(TRIM(SUBSTITUTE(' + quotedSheet(panelsSheet.getName()) + '!A' + item.row + '&"",CHAR(160)," ")))',
-    '=--OR(' + quotedSheet(panelsSheet.getName()) + '!L' + item.row + '<>"",' + quotedSheet(panelsSheet.getName()) + '!M' + item.row + '<>"",' + quotedSheet(panelsSheet.getName()) + '!N' + item.row + '<>"")'
+    '=UPPER(TRIM(SUBSTITUTE(' + panelsReference + '!A' + item.row + '&"",CHAR(160)," ")))',
+    '=--OR(' + panelsReference + '!L' + item.row + '<>"",' + panelsReference + '!M' + item.row + '<>"",' + panelsReference + '!N' + item.row + '<>"")'
   ]);
   qaSheet.getRange('H7:I' + (helperRows.length + 6)).setFormulas(helperRows);
   setName(workbook, QA_APPROVED, qaSheet.getRange('F7:F' + Math.max(7, approvedIds.length + 6)));
@@ -272,7 +283,7 @@ function main(workbook: ExcelScript.Workbook, qaJson: string, expectedProject: s
   }
   qaSheet.getRange('A3:A5').setValues([[feed.revision], [feed.generatedAt], [mapSignature]]);
   qaSheet.setVisibility(ExcelScript.SheetVisibility.veryHidden);
-  workbook.getApplication().calculate(ExcelScript.CalculationType.recalculate);
+  qaSheet.getRange('H7:I' + (helperRows.length + 6)).calculate();
   result.changed = true;
   return result;
 }

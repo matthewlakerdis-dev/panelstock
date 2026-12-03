@@ -40,6 +40,7 @@ class Range {
  getTexts(){return Array.from({length:this.getRowCount()},(_,row)=>Array.from({length:this.right-this.left+1},(_,column)=>{const value=this.sheet.cells.get(`${row+this.top}:${column+this.left}`)??'';return String(value).replace(/^'/,'');}));}
  setValues(rows){this.write(rows,'values');}
  setFormulas(rows){this.write(rows,'formulas');}
+ calculate(){this.sheet.book.writes.push({kind:'calculateRange',sheet:this.sheet.name,address:this.address});}
  write(rows,kind){assert.equal(rows.length,this.getRowCount());for(const [row,values]of rows.entries()){assert.equal(values.length,this.right-this.left+1);for(const [column,value]of values.entries())this.sheet.cells.set(`${row+this.top}:${column+this.left}`,value);}this.sheet.book.writes.push({kind,sheet:this.sheet.name,address:this.address,rows:plain(rows)});}
  setNumberFormat(value){this.sheet.book.writes.push({kind:'numberFormat',sheet:this.sheet.name,address:this.address,value});}
  clear(){for(let row=this.top;row<=this.bottom;row++)for(let column=this.left;column<=this.right;column++)this.sheet.cells.delete(`${row}:${column}`);this.sheet.book.writes.push({kind:'clear',sheet:this.sheet.name,address:this.address});}
@@ -58,28 +59,30 @@ class Format {
 class Sheet {
  constructor(book,name){this.book=book;this.name=name;this.cells=new Map();this.formats=[];this.visibility='visible';this.manualFills=new Map();}
  put(address,value){const [row,column]=position(address);this.cells.set(`${row}:${column}`,value);return this;}
- getName(){return this.name;}
+ getName(){this.book.reads.worksheetNames++;return this.name;}
  getRange(address){return new Range(this,address);}
  getRanges(address){return {address};}
  getUsedRange(){const used=[...this.cells].filter(([,value])=>value!==''&&value!==null&&value!==undefined);if(!used.length)return undefined;const coordinates=used.map(([key])=>key.split(':').map(Number));const top=Math.min(...coordinates.map(([row])=>row)),bottom=Math.max(...coordinates.map(([row])=>row)),left=Math.min(...coordinates.map(([,column])=>column)),right=Math.max(...coordinates.map(([,column])=>column));return this.getRange(`${letters(left)}${top+1}:${letters(right)}${bottom+1}`);}
  setVisibility(value){this.visibility=value;this.book.writes.push({kind:'visibility',sheet:this.name,value});}
 }
 class Workbook {
- constructor(){this.sheets=[];this.names=[];this.writes=[];this.failRuleAddOnSheet=null;}
+ constructor(){this.sheets=[];this.names=[];this.writes=[];this.failRuleAddOnSheet=null;this.resetReads();}
+ resetReads(){this.reads={worksheetNames:0,worksheetLookups:0,applications:0};}
  seedSheet(name){const sheet=new Sheet(this,name);this.sheets.push(sheet);return sheet;}
- getWorksheet(name){return this.sheets.find(sheet=>sheet.name===name);}
+ getWorksheet(name){this.reads.worksheetLookups++;return this.sheets.find(sheet=>sheet.name===name);}
  getWorksheets(){return this.sheets.slice();}
  addWorksheet(name){assert.equal(this.getWorksheet(name),undefined);this.writes.push({kind:'addSheet',sheet:name});return this.seedSheet(name);}
  getNames(){return this.names.slice();}
  addNamedItem(name,range,comment){const item={name,range,comment,getName(){return this.name;},getComment(){return this.comment;},delete:()=>{this.names=this.names.filter(value=>value!==item);this.writes.push({kind:'deleteName',name});}};this.names.push(item);this.writes.push({kind:'addName',name,range:range.address});return item;}
- getApplication(){return {calculate:value=>this.writes.push({kind:'calculate',value})};}
+ getApplication(){this.reads.applications++;return {calculate:value=>this.writes.push({kind:'calculate',value})};}
  snapshot(){return plain({sheets:this.sheets.map(sheet=>({name:sheet.name,cells:[...sheet.cells],formats:sheet.formats.map(format=>({address:format.address,formula:format.formula,fill:format.fill})),manualFills:[...sheet.manualFills],visibility:sheet.visibility})),names:this.names.map(name=>({name:name.name,range:name.range.address,comment:name.comment}))});}
 }
-function fixture(ids=['P-1','P-2']){
+function fixture(ids=['P-1','P-2'],zoneCount=1){
  const workbook=new Workbook(),panels=workbook.seedSheet('PANELS'),mapping=workbook.seedSheet('PANEL MAP'),elevation=workbook.seedSheet('ELEVATIONS - ZONE 1');
+ const elevations=[elevation];for(let zone=2;zone<=zoneCount;zone++)elevations.push(workbook.seedSheet(`ELEVATIONS - ZONE ${zone}`));
  for(const [address,value]of Object.entries({A1:'Panel Tracker',A3:'ID',L3:'ON TRUCK',M3:'INSTALLED',N3:'FAILED QA'}))panels.put(address,value);
  for(const [column,value]of ['SHEET','PANEL ID','LABEL CELL','PANELS ROW'].entries())mapping.put(`${letters(column)}1`,value);
- for(const [index,id]of ids.entries()){panels.put(`A${index+4}`,id);const cell=`F${index+20}`;elevation.put(cell,id);for(const [column,value]of [elevation.name,id,cell,index+4].entries())mapping.put(`${letters(column)}${index+2}`,value);}
+ for(const [index,id]of ids.entries()){panels.put(`A${index+4}`,id);const cell=`F${index+20}`,zone=elevations[index%elevations.length];zone.put(cell,id);for(const [column,value]of [zone.name,id,cell,index+4].entries())mapping.put(`${letters(column)}${index+2}`,value);}
  panels.formats.push(new Format(panels,'custom',`A4:P${ids.length+3}`,'=$M4<>""'));
  elevation.manualFills.set('F20','#C6EFCE');
  const context={__officeDataObject:guardOfficeDataObject,ExcelScript:{ConditionalFormatType:{custom:'custom'},ClearApplyTo:{contents:'contents'},SheetVisibility:{veryHidden:'veryHidden'},CalculationType:{recalculate:'recalculate'}},console,Date:class extends Date{static now(){return now;}}};
@@ -108,6 +111,23 @@ test('Office Script installs only owned QA overlays and gives existing site-stat
  for(const sheet of [h.panels,h.elevation]){const rule=sheet.formats.find(value=>value.formula.includes(marker));assert.equal(rule.fill,'#FFA500');assert.equal(rule.font,'#000000');assert.equal(rule.stop,true);assert.match(rule.formula,/_PS_QA_Approved/);assert.match(rule.formula,/COUNTIFS\(_PS_QA_PanelIDs,.*_PS_QA_Blocked,1\)=0/);}
  const formulas=qa.getRange('H7:I8').getTexts();for(const [index,cells]of formulas.entries()){assert.match(cells[0],new RegExp(`PANELS'!A${index+4}`));for(const column of ['L','M','N'])assert.ok(cells[1].includes(`PANELS'!${column}${index+4}<>""`));}
  assert.ok(h.workbook.writes.filter(value=>['values','formulas','clear','numberFormat'].includes(value.kind)).every(value=>value.sheet===qaSheetName));
+ assert.deepEqual(h.workbook.writes.filter(value=>value.kind==='calculateRange'),[{kind:'calculateRange',sheet:qaSheetName,address:'H7:I8'}]);
+ assert.equal(h.workbook.reads.applications,0,'QA sync must not request a workbook-wide recalculation');
+});
+
+test('1010 panels across five zones keep worksheet API reads bounded on first and unchanged runs',()=>{
+ const ids=Array.from({length:1010},(_,index)=>`P-${index+1}`),h=fixture(ids,5),data=feed(ids.map(id=>row(id)));
+ h.workbook.resetReads();
+ const first=h.run(data),firstReads={...h.workbook.reads};
+ assert.equal(first.changed,true);assert.equal(first.panelCount,1010);assert.equal(first.approvedPanelCount,1010);
+ assert.ok(firstReads.worksheetNames<100&&firstReads.worksheetLookups<100,`First sync must cache worksheet names and lookups: ${JSON.stringify(firstReads)}`);
+ assert.equal(firstReads.applications,0,'QA sync must not request a workbook-wide recalculation');
+ assert.deepEqual(h.workbook.writes.filter(value=>value.kind==='calculateRange'),[{kind:'calculateRange',sheet:qaSheetName,address:'H7:I1016'}]);
+ h.workbook.writes=[];h.workbook.resetReads();
+ const unchanged=h.run(data),unchangedReads={...h.workbook.reads};
+ assert.equal(unchanged.changed,false);assert.deepEqual(h.workbook.writes,[]);
+ assert.ok(unchangedReads.worksheetNames<100&&unchangedReads.worksheetLookups<100,`Unchanged sync must cache worksheet names and lookups: ${JSON.stringify(unchangedReads)}`);
+ assert.equal(unchangedReads.applications,0);
 });
 
 test('an unchanged snapshot and mapping makes no workbook writes, while missing or changed owned ranges and colours repair',()=>{

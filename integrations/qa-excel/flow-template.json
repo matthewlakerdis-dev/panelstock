@@ -66,7 +66,8 @@
           "scriptId": "@parameters('ScriptId')",
           "ScriptParameters/qaJson": "@base64ToString(body('Read_QA_feed')?['$content'])",
           "ScriptParameters/expectedProject": "@parameters('ExpectedProject')"
-        }
+        },
+        "retryPolicy": { "type": "none" }
       },
       "runAfter": { "Read_QA_feed": ["Succeeded"] },
       "runtimeConfiguration": { "secureData": { "properties": ["inputs"] } }
