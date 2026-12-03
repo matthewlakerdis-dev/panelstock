@@ -32,6 +32,14 @@ function instrumentOfficeObjects(code){
 const compiled=instrumentOfficeObjects(ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES5,downlevelIteration:false,module:ts.ModuleKind.None}}).outputText);
 const marker='PanelStock QA colours v1',qaSheetName='_PS QA Sync',now=Date.parse('2026-12-03T01:00:00Z');
 const plain=value=>JSON.parse(JSON.stringify(value));
+const apiCallbackMethods=['filter','find','findIndex','some','every','map','flatMap','forEach','reduce','reduceRight','sort'];
+function apiCollection(items){
+ // Conservative compatibility policy, not an emulation of Microsoft's private
+ // async compiler: use explicit loops for collections of workbook API handles.
+ const collection=items.slice();
+ for(const method of apiCallbackMethods)Object.defineProperty(collection,method,{value(){throw Error(`API collection.${method} callbacks are disabled by this conservative harness; use explicit loops.`);}});
+ return collection;
+}
 const letters=column=>{let value='';for(let next=column+1;next;next=Math.floor((next-1)/26))value=String.fromCharCode(65+(next-1)%26)+value;return value;};
 function position(address){const match=/^([A-Z]+)([0-9]+)$/.exec(address.replace(/\$/g,''));assert.ok(match,address);return [Number(match[2])-1,[...match[1]].reduce((sum,char)=>sum*26+char.charCodeAt(0)-64,0)-1];}
 function bounds(address){const [first,last=first]=address.split(':').map(position);return {top:first[0],left:first[1],bottom:last[0],right:last[1]};}
@@ -46,7 +54,7 @@ class Range {
  write(rows,kind){assert.equal(rows.length,this.getRowCount());for(const [row,values]of rows.entries()){assert.equal(values.length,this.right-this.left+1);for(const [column,value]of values.entries())this.sheet.cells.set(`${row+this.top}:${column+this.left}`,value);}this.sheet.book.writes.push({kind,sheet:this.sheet.name,address:this.address,rows:plain(rows)});}
  setNumberFormat(value){this.sheet.book.writes.push({kind:'numberFormat',sheet:this.sheet.name,address:this.address,value});}
  clear(){for(let row=this.top;row<=this.bottom;row++)for(let column=this.left;column<=this.right;column++)this.sheet.cells.delete(`${row}:${column}`);this.sheet.book.writes.push({kind:'clear',sheet:this.sheet.name,address:this.address});}
- getConditionalFormats(){return this.sheet.formats.slice();}
+ getConditionalFormats(){return apiCollection(this.sheet.formats);}
  addConditionalFormat(type){if(this.sheet.book.failRuleAddOnSheet===this.sheet.name)throw Error('Synthetic Excel write interruption');const format=new Format(this.sheet,type,this.address);this.sheet.formats.unshift(format);this.sheet.book.writes.push({kind:'addConditionalFormat',sheet:this.sheet.name});return format;}
 }
 class Format {
@@ -72,9 +80,9 @@ class Workbook {
  resetReads(){this.reads={worksheetNames:0,worksheetLookups:0,applications:0};}
  seedSheet(name){const sheet=new Sheet(this,name);this.sheets.push(sheet);return sheet;}
  getWorksheet(name){this.reads.worksheetLookups++;return this.sheets.find(sheet=>sheet.name===name);}
- getWorksheets(){return this.sheets.slice();}
+ getWorksheets(){return apiCollection(this.sheets);}
  addWorksheet(name){assert.equal(this.getWorksheet(name),undefined);this.writes.push({kind:'addSheet',sheet:name});return this.seedSheet(name);}
- getNames(){return this.names.slice();}
+ getNames(){return apiCollection(this.names);}
  addNamedItem(name,range,comment){const item={name,range,comment,getName(){return this.name;},getComment(){return this.comment;},delete:()=>{this.names=this.names.filter(value=>value!==item);this.writes.push({kind:'deleteName',name});}};this.names.push(item);this.writes.push({kind:'addName',name,range:range.address});return item;}
  getApplication(){this.reads.applications++;return {calculate:value=>this.writes.push({kind:'calculate',value})};}
  snapshot(){return plain({sheets:this.sheets.map(sheet=>({name:sheet.name,cells:[...sheet.cells],formats:sheet.formats.map(format=>({address:format.address,formula:format.formula,fill:format.fill})),manualFills:[...sheet.manualFills],visibility:sheet.visibility})),names:this.names.map(name=>({name:name.name,range:name.range.address,comment:name.comment}))});}
@@ -103,6 +111,15 @@ test('Office Script harness rejects API handles in data objects before they esca
   assert.throws(()=>vm.runInNewContext(instrumentOfficeObjects(probe),context),/Office Scripts API handles/);
  const metadata=vm.runInNewContext(instrumentOfficeObjects('({sheetName:workbook.getWorksheet("PANELS").getName(),values:[["P-1",1,true]]})'),context);
  assert.deepEqual(plain(metadata),{sheetName:'PANELS',values:[['P-1',1,true]]});
+});
+
+test('API collection harness rejects callbacks while preserving explicit iteration and indexing',()=>{
+ const {workbook,panels}=fixture();workbook.addNamedItem('Example',panels.getRange('A4'),'Example');
+ for(const collection of [workbook.getNames(),workbook.getWorksheets(),panels.getUsedRange().getConditionalFormats()]){
+  for(const method of apiCallbackMethods)assert.throws(()=>collection[method](()=>true),/conservative harness; use explicit loops/);
+  let count=0;for(const item of collection){assert.equal(item,collection[count]);count++;}
+  assert.equal(count,collection.length);assert.ok(count>0);
+ }
 });
 
 test('Office Script installs only owned QA overlays and gives existing site-status columns priority',()=>{
@@ -148,7 +165,7 @@ test('moving mapped labels to another elevation removes old owned rules and reta
  const h=fixture(),userRule=new Format(h.elevation,'custom','F20:F21','=1=1');h.elevation.formats.push(userRule);h.run(feed());
  const nextZone=h.workbook.seedSheet('ELEVATIONS - ZONE 2');nextZone.put('F20','P-1').put('F21','P-2');h.mapping.put('A2',nextZone.name).put('A3',nextZone.name);
  const before=businessSnapshot(h);assert.equal(h.run(feed()).changed,true);assert.deepEqual(businessSnapshot(h),before);assert.deepEqual(h.elevation.formats,[userRule]);assert.equal(nextZone.formats.length,1);assert.ok(nextZone.formats[0].formula.includes(marker));assert.equal(nextZone.formats[0].address,'F20,F21');
- const owned=h.workbook.getWorksheets().flatMap(sheet=>sheet.formats).filter(rule=>rule.formula.includes(marker));assert.equal(owned.length,2);
+ const owned=[];for(const sheet of h.workbook.getWorksheets())for(const rule of sheet.formats)if(rule.formula.includes(marker))owned.push(rule);assert.equal(owned.length,2);
  h.workbook.writes=[];assert.equal(h.run(feed()).changed,false);assert.deepEqual(h.workbook.writes,[]);
 });
 

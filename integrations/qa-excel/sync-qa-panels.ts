@@ -2,7 +2,7 @@
  * PanelStock factory QA colours for a Panel Tracker workbook.
  * Power Automate supplies the project-scoped JSON as a string. This script
  * uses conditional formatting so the workbook's VBA status fills stay intact.
- * Updated 2026-12-03: cache reads and materialize iterators before array use.
+ * Updated 2026-12-03: use explicit loops for Excel API collections.
  */
 interface QaRow {
   panelId: string;
@@ -94,11 +94,9 @@ function signature(value: string): string {
   for (let index = 0; index < value.length; index++) result = Math.imul(result ^ value.charCodeAt(index), 16777619);
   return (result >>> 0).toString(16);
 }
-function ownedFormats(sheet: ExcelScript.Worksheet): ExcelScript.ConditionalFormat[] {
-  const range = sheet.getUsedRange();
-  if (!range) return [];
-  return range.getConditionalFormats().filter(format => format.getType() === ExcelScript.ConditionalFormatType.custom &&
-    format.getCustom().getRule().getFormula().includes('N("' + QA_MARKER + '")'));
+function isOwnedFormat(format: ExcelScript.ConditionalFormat): boolean {
+  return format.getType() === ExcelScript.ConditionalFormatType.custom &&
+    format.getCustom().getRule().getFormula().includes('N("' + QA_MARKER + '")');
 }
 function formula(anchor: string): string {
   const id = 'UPPER(TRIM(SUBSTITUTE(' + anchor + '&"",CHAR(160)," ")))';
@@ -117,8 +115,9 @@ function canonicalAddresses(addresses: string): string {
   return cells.sort().join(',');
 }
 function setName(workbook: ExcelScript.Workbook, name: string, range: ExcelScript.Range): void {
-  const existing = workbook.getNames().find(item => item.getName() === name);
-  if (existing) existing.delete();
+  for (const existing of workbook.getNames()) {
+    if (existing.getName() === name) { existing.delete();break; }
+  }
   workbook.addNamedItem(name, range, QA_MARKER);
 }
 
@@ -199,7 +198,11 @@ function main(workbook: ExcelScript.Workbook, qaJson: string, expectedProject: s
   const mapSignature = signature(JSON.stringify({ panelRows, labels: labels.map(label => [label.sheetName, label.address, label.panelId, label.panelRow]) }));
 
   let qaSheet = workbook.getWorksheet(QA_SHEET);
-  const previousMetadata = qaSheet?.getRange('A1:A5').getTexts().map(row => row[0]) || [];
+  const previousMetadata: string[] = [];
+  if (qaSheet) {
+    const metadataRows = qaSheet.getRange('A1:A5').getTexts();
+    for (const row of metadataRows) previousMetadata.push(row[0]);
+  }
   if (qaSheet) {
     const populated = qaSheet.getUsedRange(true);
     requireValue(previousMetadata[0] === QA_MARKER || !populated, 'The reserved QA sync sheet contains other workbook data.');
@@ -207,10 +210,19 @@ function main(workbook: ExcelScript.Workbook, qaJson: string, expectedProject: s
     const previousDate = Date.parse(previousMetadata[3]);
     requireValue(!Number.isFinite(previousDate) || generated >= previousDate, 'An older QA snapshot cannot replace the workbook’s current QA colours.');
   }
-  for (const name of workbook.getNames().filter(item => item.getName().startsWith(QA_NAME_PREFIX))) {
-    requireValue([QA_APPROVED, QA_PANEL_IDS, QA_BLOCKED].includes(name.getName()) && name.getComment() === QA_MARKER,
+  // Do not put Office API calls in array callbacks: some Microsoft runtimes
+  // rewrite these to filterAsync/findAsync/someAsync helpers that are absent.
+  let approvedNamePresent = false, panelIdsNamePresent = false, blockedNamePresent = false;
+  for (const item of workbook.getNames()) {
+    const name = item.getName();
+    if (!name.startsWith(QA_NAME_PREFIX)) continue;
+    requireValue([QA_APPROVED, QA_PANEL_IDS, QA_BLOCKED].includes(name) && item.getComment() === QA_MARKER,
       'A reserved QA named range is already used by this workbook.');
+    if (name === QA_APPROVED) approvedNamePresent = true;
+    if (name === QA_PANEL_IDS) panelIdsNamePresent = true;
+    if (name === QA_BLOCKED) blockedNamePresent = true;
   }
+  const namesPresent = approvedNamePresent && panelIdsNamePresent && blockedNamePresent;
 
   const plans: RulePlan[] = [];
   const lastPanelRow = panelRows.reduce((last, item) => Math.max(last, item.row), 4);
@@ -231,14 +243,15 @@ function main(workbook: ExcelScript.Workbook, qaJson: string, expectedProject: s
   }
   const formats: RuleState[] = [];
   for (const sheet of workbook.getWorksheets()) {
-    for (const format of ownedFormats(sheet)) {
+    const range = sheet.getUsedRange();
+    if (!range) continue;
+    for (const format of range.getConditionalFormats()) {
+      if (!isOwnedFormat(format)) continue;
       formats.push({ sheetName: sheet.getName(), address: format.getRanges().getAddress(),
         formula: format.getCustom().getRule().getFormula(), fill: format.getCustom().getFormat().getFill().getColor(),
         font: format.getCustom().getFormat().getFont().getColor() });
     }
   }
-  const namedItems = workbook.getNames();
-  const namesPresent = [QA_APPROVED, QA_PANEL_IDS, QA_BLOCKED].every(name => namedItems.some(item => item.getName() === name && item.getComment() === QA_MARKER));
   const rulesPresent = formats.length === plans.length && plans.every(plan => formats.some(entry => entry.sheetName === plan.sheetName &&
     entry.formula === formula(plan.anchor) && canonicalAddresses(entry.address) === canonicalAddresses(plan.address) &&
     [QA_FILL, QA_FILL.slice(1), 'ORANGE'].includes(String(entry.fill).trim().toUpperCase()) &&
@@ -269,7 +282,11 @@ function main(workbook: ExcelScript.Workbook, qaJson: string, expectedProject: s
   setName(workbook, QA_PANEL_IDS, qaSheet.getRange('H7:H' + (helperRows.length + 6)));
   setName(workbook, QA_BLOCKED, qaSheet.getRange('I7:I' + (helperRows.length + 6)));
   for (const sheet of workbook.getWorksheets()) {
-    for (const format of ownedFormats(sheet)) format.delete();
+    const range = sheet.getUsedRange();
+    if (!range) continue;
+    for (const format of range.getConditionalFormats()) {
+      if (isOwnedFormat(format)) format.delete();
+    }
   }
   for (const plan of plans) {
     const targetSheet = workbook.getWorksheet(plan.sheetName);
