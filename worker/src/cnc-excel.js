@@ -5,9 +5,7 @@ export const CNC_COLUMNS=['Project','Order No.','Sheet','Length (mm)','Width (mm
 // Keep the connected workbook range aligned with every column in this ordered list.
 
 import {sumCncPanelArea} from './cnc-input.js';
-import {recoverCncRecutUsableArea} from './cnc-recut-area-recovery.js';
-import {qaPanelsById} from './qa-assemblies.js';
-import {isCncUnusable,isCncAggregate,isCncUsable} from './cnc-recut-state.js';
+import {isCncUnusable,isCncAggregate} from './cnc-recut-state.js';
 import {normalizeCncSettings} from './cnc-settings.js';
 import {siteOrdersSheet,SITE_ORDER_COLUMNS,splitSiteOrderRows} from './site-orders-excel.js';
 
@@ -22,8 +20,6 @@ const feedRow=cells=>`<tr height="${CNC_DATA_ROW_HEIGHT*4/3}" style="height:${CN
 
 export function buildCncExcelRows(panels,splitDateTime,allPanels=panels) {
   const grouped=new Map();
-  // Reuse one current assembly graph across damaged sheets in this read.
-  let recoveryAssemblyGraph;
   for(const panel of panels) {
     const length=Math.max(Number(panel.sheetWidth)||0,Number(panel.sheetHeight)||0);
     const width=Math.min(Number(panel.sheetWidth)||0,Number(panel.sheetHeight)||0);
@@ -33,23 +29,25 @@ export function buildCncExcelRows(panels,splitDateTime,allPanels=panels) {
   }
   return [...grouped.values()].map((group,index)=>{
     const physical=group.panels.filter(panel=>!isCncAggregate(panel)),completed=physical.length>0&&physical.every(panel=>panel.status==='completed');
-    let uploadedPanel=group.panels[0]||{},completedPanel=completed?(group.panels[0]||{}):{};
+    let uploadedPanel=group.panels[0]||{},completedPanel=completed?physical[0]:{};
     for(const panel of group.panels) {
       if(String(panel.uploadedAt||'').localeCompare(String(uploadedPanel.uploadedAt||''))<0)uploadedPanel=panel;
-      if(completed&&String(panel.completedAt||'').localeCompare(String(completedPanel.completedAt||''))>0)completedPanel=panel;
     }
+    for(const panel of completed?physical:[])if(String(panel.completedAt||'').localeCompare(String(completedPanel.completedAt||''))>0)completedPanel=panel;
     const uploaded=splitDateTime(uploadedPanel.uploadedAt),finished=splitDateTime(completedPanel.completedAt),row=index+2;
-    const usable=group.panels.filter(isCncUsable),rejected=group.panels.filter(isCncUnusable),partial=group.panels.some(panel=>isCncUnusable(panel)||isCncAggregate(panel));
+    const rejected=physical.filter(isCncUnusable),partial=group.panels.some(panel=>isCncUnusable(panel)||isCncAggregate(panel));
     const panelLabel=panel=>panel.panelNumber||'';
     // Keep physical copies distinct while showing only their printed IDs.
-    const panelIds=[...new Map(usable.filter(panel=>panel.panelNumber).map(panel=>[JSON.stringify([panel.panelNumber,panel.copyNumber||null]),panelLabel(panel)])).values()].join(', ');
-    // A shared nesting total cannot be divided between good and damaged parts.
-    // Keep the physical sheet and stock history, and report only known good area.
-    const areaPanels=partial?usable.filter(panel=>panel.panelAreaScope!=='sheet'):usable;
-    const recoveredArea=partial?recoverCncRecutUsableArea(group.panels,allPanels,recoveryAssemblyGraph??=qaPanelsById(allPanels)):null;
-    const panelArea=recoveredArea??sumCncPanelArea(areaPanels);
-    const incompleteArea=recoveredArea===null&&partial&&usable.some(panel=>panel.panelAreaScope==='sheet'||!(Number(panel.totalPanelArea)>0));
-    const recutNotes=[rejected.length?'Unusable — recut requested: '+rejected.map(panelLabel).filter(Boolean).join(', '):'',incompleteArea?'Usable panel area incomplete; individual areas are required after a partial recut':''].filter(Boolean);
+    const panelIds=[...new Map(physical.filter(panel=>panel.panelNumber).map(panel=>[JSON.stringify([panel.panelNumber,panel.copyNumber||null]),panelLabel(panel)])).values()].join(', ');
+    // CNC measures work completed on the whole physical sheet. Keep the original
+    // nesting area when a part is damaged; split children are representations
+    // of the original cut and must not add its area again.
+    const areaPanels=group.panels.filter(panel=>!panel.cncRecutPartOf);
+    const recorded=panel=>Number.isFinite(Number(panel.totalPanelArea))&&Number(panel.totalPanelArea)>0;
+    const panelArea=sumCncPanelArea(areaPanels.filter(recorded));
+    const sharedKnown=areaPanels.some(panel=>panel.panelAreaScope==='sheet'&&recorded(panel));
+    const incompleteArea=!areaPanels.length||areaPanels.some(panel=>panel.panelAreaScope==='sheet'?!sharedKnown:!recorded(panel));
+    const recutNotes=[rejected.length?'Unusable — recut requested: '+rejected.map(panelLabel).filter(Boolean).join(', '):'',incompleteArea?'Recorded sheet panel area is missing or incomplete':''].filter(Boolean);
     const savedPanel=completed&&group.panels.find(panel=>panel.offcutOutcome==='confirmed'&&(Array.isArray(panel.savedOffcuts)?panel.savedOffcuts.length:panel.offcutDetails));
     const savedOffcuts=savedPanel?(Array.isArray(savedPanel.savedOffcuts)?savedPanel.savedOffcuts:[savedPanel.offcutDetails]):[];
     const offcutDetails=savedOffcuts.map(offcut=>`${Math.max(Number(offcut.length)||0,Number(offcut.width)||0)} × ${Math.min(Number(offcut.length)||0,Number(offcut.width)||0)} mm · ${offcut.color||''} · ${offcut.material||''}${offcut.thickness?` · ${offcut.thickness}mm`:''}`).join('; ');
@@ -64,7 +62,7 @@ export function buildCncExcelRows(panels,splitDateTime,allPanels=panels) {
       remakeReasons.add(key);
       return [reason?`Remake: ${reason}`:'Remake'];
     }).concat(recutNotes).join('; ');
-    return {...(partial?{cncRecutAffected:true}:{}),...(incompleteArea?{usableAreaIncomplete:true}:{}),'Project':group.project,'Order No.':group.orderNumber,'Sheet':group.sheetNumber,'Length (mm)':group.length||'','Width (mm)':group.width||'','Sheet area (m²)':{formula:`D${row}*E${row}/1000000`,value:group.length*group.width/1000000},'Panel IDs':panelIds,'Panel area (m²)':panelArea||'','Waste':{formula:incompleteArea?'""':`IF(F${row}>0,MAX(0,(F${row}-H${row})/F${row}),"")`,value:!incompleteArea&&group.length&&group.width?Math.max(0,(group.length*group.width/1000000-panelArea)/(group.length*group.width/1000000)):''},'Status':completed?'Completed':'Pending','Off-cut':completed?(savedOffcuts.length?'✓':'✕'):'-','Details':offcutDetails,'Template / Remake':classified?'✓':'✕','Notes':classificationNotes,'Uploaded by':uploadedPanel.uploadedBy||'','Date uploaded':uploaded.date,'Time uploaded':uploaded.time,'Completed by':completedPanel.completedBy||'','Date completed':finished.date,'Time completed':finished.time};
+    return {...(partial?{cncRecutAffected:true}:{}),...(incompleteArea?{panelAreaIncomplete:true}:{}),'Project':group.project,'Order No.':group.orderNumber,'Sheet':group.sheetNumber,'Length (mm)':group.length||'','Width (mm)':group.width||'','Sheet area (m²)':{formula:`D${row}*E${row}/1000000`,value:group.length*group.width/1000000},'Panel IDs':panelIds,'Panel area (m²)':panelArea||'','Waste':{formula:incompleteArea?'""':`IF(F${row}>0,MAX(0,(F${row}-H${row})/F${row}),"")`,value:!incompleteArea&&group.length&&group.width?Math.max(0,(group.length*group.width/1000000-panelArea)/(group.length*group.width/1000000)):''},'Status':completed?'Completed':'Pending','Off-cut':completed?(savedOffcuts.length?'✓':'✕'):'-','Details':offcutDetails,'Template / Remake':classified?'✓':'✕','Notes':classificationNotes,'Uploaded by':uploadedPanel.uploadedBy||'','Date uploaded':uploaded.date,'Time uploaded':uploaded.time,'Completed by':completedPanel.completedBy||'','Date completed':finished.date,'Time completed':finished.time};
   });
 }
 

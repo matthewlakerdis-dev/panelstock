@@ -72,11 +72,11 @@ export function fabricationSnapshot({projects,settings,panels,qaRecords,areas,di
     const id=names.get(projectKey(row.Project)),m=metrics.get(id);if(!m)continue;
     if(row.Status!=='Completed'){m.pendingSheets++;continue;}
     const area=Number(row['Panel area (m²)'])||0;
-    if(area<=0||row.usableAreaIncomplete)m.unmeasuredCncSheets++;
+    if(area<=0||row.panelAreaIncomplete)m.unmeasuredCncSheets++;
     m.completedSheets++;m.cncM2+=area;
     if(row['Date completed']===statisticsDate){
       m.cncTodayM2+=area;m.cncTodaySheets++;
-      if(row.usableAreaIncomplete||area<=0&&String(row['Panel IDs']||'').trim())m.unmeasuredCncTodaySheets++;
+      if(row.panelAreaIncomplete||area<=0&&String(row['Panel IDs']||'').trim())m.unmeasuredCncTodaySheets++;
     }
   }
   for(const panel of unique){
@@ -91,7 +91,7 @@ export function fabricationSnapshot({projects,settings,panels,qaRecords,areas,di
     m.fabricatedM2+=event.areaM2;
     if(day(event.completedAt)===statisticsDate)m.fabricatedTodayM2+=event.areaM2;
   }
-  return {ok:true,revision:settings.revision,slideSeconds:settings.slideSeconds,serverTime:now.toISOString(),statisticsDate,statisticsTimeZone:'Australia/Brisbane',projects:selected.map(p=>{
+  return {ok:true,revision:settings.revision,slideSeconds:settings.slideSeconds,serverTime:now.toISOString(),statisticsDate,statisticsTimeZone:'Australia/Brisbane',cncAreaBasis:'completed-sheets',projects:selected.map(p=>{
     const budget={...blank(),...settings.budgets[p.id]},m=metrics.get(p.id);
     return {id:p.id,name:p.name,projectNumber:p.projectNumber||'',metrics:Object.fromEntries(Object.entries(m).map(([key,value])=>[key,round(value)])),budget,labour:labourFigures(budget)};
   })};
