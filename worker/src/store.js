@@ -1,3 +1,4 @@
+import {qaExcelSettings,saveQaExcelConnection,readQaExcelFeed} from './qa-excel.js';
 import {panelProgress} from './panel-progress.js';
 import {qaRecutCandidates,selectQaRecutReplacement} from './qa-recut-selection.js';
 import {handleFabricationDisplay,readPublicFabricationDisplay} from './fabrication-display.js';
@@ -1017,6 +1018,8 @@ export class InventoryStore extends DurableObject {
       if(path==='/dispatch/panels' && method==='GET') return ok({ok:true,dispatchDefaultDriver:this.dispatchDefaultDriver(),dispatchDrivers:this.dispatchDriverOptions(),dispatchVehicles:this.qaSettings().dispatchVehicles,loads:this.panelDispatchLoads(actor)});
       if(path==='/dispatch/panels' && method==='POST') return this.updatePanelDispatch(body,actor);
       if(path==='/qa' && method==='GET') return ok({ok:true,...this.qaItemsFor(actor)});
+      if(path==='/qa/excel/settings'&&method==='GET')return ok(qaExcelSettings(this,actor));
+      if(path==='/qa/excel/settings'&&method==='POST')return ok(saveQaExcelConnection(this,body,actor));
       if(path==='/qa/queue' && method==='GET') return ok({ok:true,...qaQueueView(this.qaItemsFor(actor,{migrate:false}))});
       if(path.startsWith('/qa/items/') && method==='GET'){
         this.requireTask(actor,'factory.qa');
@@ -1575,6 +1578,7 @@ export class InventoryStore extends DurableObject {
     this.ctx.storage.transactionSync(()=>{this.write('orders',orders);notifyOrderChange(this,previous,orders[index],actor);this.audit(actor.username,'order-updated',{orderId:id,orderNumber:orders[index].orderNumber,status,urgent,itemCount:items.length});if(isLegacyGateTypeCorrection(previous.orderType,chosenType))this.audit(actor.username,'order-type-changed',{orderId:id,orderNumber:orders[index].orderNumber,previousOrderType:previous.orderType,orderType:chosenType,orderTypeOther:typeOther,source:'order-edit'});});
     return ok({ok:true,order:orders[index]});
   }
+  readPublicQaExcelFeed(token){return readQaExcelFeed(this,token);}
   readPublicCnc() {return this.read('app:cncPanels',[]);}
   readProductionAreaOptions() {
     return productionAreaOptions(this.readPublicCnc(),this.read('orders',[]).filter(isGateOrder));
