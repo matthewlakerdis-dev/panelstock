@@ -27,7 +27,8 @@ function componentReviewItems(store,body){
   check(rows.every(panel=>validId(panel.id)&&counts.get(panel.id)===1),'This order has conflicting saved identities. Refresh CNC before reviewing links.',409);
   const relations=new Map(rows.map(panel=>[panel.id,qaAssemblyRelation(panel,panels)])),caps=new Map();
   for(const panel of rows){const relation=relations.get(panel.id);if(relation?.mainPanelId){if(!caps.has(relation.mainPanelId))caps.set(relation.mainPanelId,[]);caps.get(relation.mainPanelId).push(identity(panel));}}
-  const items=rows.filter(panel=>panel.status==='completed').map(panel=>{const relation=relations.get(panel.id),assembly=relation|| (caps.has(panel.id)?{role:'main',caps:caps.get(panel.id)}:null);return {...identity(panel),kind:'panel',cutAt:panel.completedAt||null,qaStandaloneRequired:!relation,...(panel.replacementId?{replacementId:panel.replacementId}:{}),...(assembly?{qaAssembly:assembly}:{}),evidenceLoaded:false};});
+  const records=new Map(store.readQaForDispatch().filter(record=>record.kind==='panel').map(record=>[record.id,record]));
+  const items=rows.filter(panel=>panel.status==='completed').map(panel=>{const record=records.get(panel.id),relation=relations.get(panel.id),assembly=relation|| (caps.has(panel.id)?{role:'main',caps:caps.get(panel.id)}:null);return {...identity(panel),kind:'panel',status:record?.status==='replaced'?'replaced':panel.status,cutAt:panel.completedAt||null,qaStandaloneRequired:!relation,...(record?.replacementId?{replacementId:record.replacementId}:{}),...(assembly?{qaAssembly:assembly}:{}),evidenceLoaded:false};});
   return {ok:true,items,revision:store.read('revision',0),restoreEpoch:store.read('restoreEpoch',0)};
 }
 export function qaAssemblyLink(store,body,actor){

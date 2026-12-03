@@ -51,6 +51,7 @@ test('components linked to a failed main need explicit association to its real a
 
 test('component list reads only one literal order and returns bounded CNC identities without loading QA evidence',()=>{
  const store=fixture([panel('cap',{panelNumber:'P-1 EP-L',orderNumber:'007'}),panel('main',{panelNumber:'P-1',orderNumber:'007'}),panel('pending',{status:'pending',orderNumber:'007'}),panel('other-literal',{orderNumber:'7'}),panel('foreign',{jobReference:'Elsewhere',orderNumber:'007'})]),before=structuredClone(store.docs),read=store.read;
+ store.readQaForDispatch=()=>[];
  store.read=(key,fallback)=>{assert.ok(!['qa-checks','qa-dispatches','orders'].includes(key),'component list must not build the full QA queue');return read(key,fallback);};
  const result=qaAssemblyLink(store,{action:'list',project:'  QUEEN   ST ',orderNumber:'007'},admin);
  assert.deepEqual(result.items.map(item=>item.id),['cap','main']);assert.equal(result.items[0].qaAssembly.mainPanelId,'main');assert.equal(result.items[0].qaStandaloneRequired,false);assert.equal(result.items[1].qaAssembly.caps[0].id,'cap');assert.ok(result.items.every(item=>!('history' in item)&&!('latest' in item)&&!('panelArea' in item)));
@@ -62,4 +63,10 @@ test('component list preserves reviewed bare links and rejects unauthorized, mal
  assert.throws(()=>qaAssemblyLink(store,body,{username:'QA',tasks:{'factory.qa':true}}),error=>error.status===403);
  for(const patch of [{project:''},{orderNumber:'\u0000'},{extra:true}])assert.throws(()=>qaAssemblyLink(store,{...body,...patch},admin));
  const duplicate=fixture([component(),{...main(),id:'legacy'}]);assert.throws(()=>qaAssemblyLink(duplicate,body,admin),error=>error.status===409);
+});
+
+
+test('scoped list keeps replaced-main warnings using evidence-free QA metadata',()=>{
+ const store=fixture([panel('cap',{panelNumber:'P-1 EP-L'}),panel('main',{panelNumber:'P-1'})]);store.readQaForDispatch=()=>[{id:'main',kind:'panel',status:'replaced',replacementId:'new-main',history:[{notes:'private'}]}];
+ const result=qaAssemblyLink(store,{action:'list',project:'Queen St',orderNumber:'BATCH 3'},admin),main=result.items.find(item=>item.id==='main');assert.equal(main.status,'replaced');assert.equal(main.replacementId,'new-main');assert.equal(result.items.find(item=>item.id==='cap').qaAssembly.mainPanelId,'main');assert.ok(!('history' in main));assert.equal(store.writes.length,0);
 });
