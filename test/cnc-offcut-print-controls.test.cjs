@@ -10,7 +10,7 @@ function source(name){const start=app.indexOf('function '+name+'(');assert.ok(st
 function components(view='pending'){
  const jsx=(type,props,key)=>({type,...props,key});
  const createElement=(type,props,...children)=>({type,...props,...(children.length?{children:children.length===1?children[0]:children}:{})});
- const context={useState:init=>{const value=typeof init==='function'?init():init;return[value==='pending'?view:value,()=>{}];},import_jsx_runtime:{jsx,jsxs:jsx},import_react:{createElement},PanelStockOffcutLabels:labels,CNC_PUBLIC_TOKEN:'test-share-token',inputCls:'input'};
+ const context={useEffect:()=>{},useState:init=>{const value=typeof init==='function'?init():init;return[value==='pending'?view:value,()=>{}];},import_jsx_runtime:{jsx,jsxs:jsx},import_react:{createElement},PanelStockOffcutLabels:labels,CNC_PUBLIC_TOKEN:'test-share-token',inputCls:'input'};
  for(const name of ['SectionTitle','CncRouterIcon','PageHeading','Plus','FileSpreadsheet','LinkIcon','Search','EmptyState'])context[name]=()=>null;
  vm.createContext(context);
  const page=app.includes('function CncTab(')?'CncTab':'CncPage';

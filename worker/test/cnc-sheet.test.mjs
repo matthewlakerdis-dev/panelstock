@@ -105,7 +105,7 @@ test('sheet dialog cancels without completing and requires its confirm button',(
 test('orders group exactly and retain their expansion state across refreshed data',()=>{
  const start=html.indexOf('  function CncOrderGroups('),end=html.indexOf('\n  function ',start+5);
  let state=new Map();
- const context={useState:()=>[state,fn=>state=fn(state)],CncSheetGroups:({panels,renderGroup})=>renderGroup(panels),import_jsx_runtime:{jsx:(type,props,key)=>({type,...props,key})}};
+ const context={useEffect:()=>{},useState:()=>[state,fn=>state=fn(state)],CncSheetGroups:({panels,renderGroup})=>renderGroup(panels),import_jsx_runtime:{jsx:(type,props,key)=>({type,...props,key})}};
  const render=vm.runInNewContext(html.slice(html.indexOf('function compareCncOrders('),html.indexOf('  function CncJobGroups('))+html.slice(start,end)+';CncOrderGroups',context);
  const rows=[{id:'1',orderNumber:'20',status:'pending'},{id:'2',orderNumber:'20',status:'completed'},{id:'3',orderNumber:'10',status:'pending'}];
  const props={panels:rows,allPanels:rows,query:'',renderGroup:group=>group};
@@ -119,7 +119,7 @@ test('job references are collapsible and separate the same order across differen
  const start=html.indexOf('  function CncJobGroups('),end=html.indexOf('\n  function ',start+5);
  const normStart=html.indexOf('function normalizeCncInput('),normEnd=html.indexOf('  function CncJobGroups(',normStart);
  let state=new Map();
- const context={useState:()=>[state,fn=>state=fn(state)],CncOrderGroups:()=>{},import_jsx_runtime:{jsx:(type,props,key)=>({type,...props,key})}};
+ const context={useEffect:()=>{},useState:()=>[state,fn=>state=fn(state)],CncOrderGroups:()=>{},import_jsx_runtime:{jsx:(type,props,key)=>({type,...props,key})}};
  const render=vm.runInNewContext(html.slice(normStart,normEnd)+html.slice(start,end)+';CncJobGroups',context);
  const panels=[{orderNumber:'1',jobReference:'JOB a',status:'pending'},{orderNumber:'1',jobReference:'job A',status:'completed'},{orderNumber:'1',jobReference:'JOB B',status:'pending'},{orderNumber:'2',jobReference:'',status:'pending'}];
  const props={panels,allPanels:panels,query:'',renderGroup:rows=>rows};
