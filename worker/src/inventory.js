@@ -1,4 +1,5 @@
 import {normalizeCncInput,cncDuplicateKey} from './cnc-input.js';
+import {assertCncRecutWrite} from './cnc-recut-write-guard.js';
 import {validateCncStickerMetadata} from './cnc-sticker-review.js';
 import {validateCncFabricationArea} from './cnc-fabrication-area.js';
 import { requireCondition as check } from './security.js';
@@ -150,6 +151,7 @@ export function validateChanges(changes, actor, currentCncPanels = []) {
     check(c.after !== undefined,'New record required');
     if(c.field==='catalog'&&c.after&&Object.hasOwn(c.after,'unitCostPerM2'))check(actor.isAdmin,'Administrator access required to set catalogue prices',403);
     if(c.after !== null) validateRecord(c.field,c.after,c.id);
+    if(c.field==='cncPanels')assertCncRecutWrite(c.before?[c.before]:[],c.after?[c.after]:[]);
     if(c.field==='cncPanels'&&c.before?.status==='pending'&&c.after?.status==='completed'&&Array.isArray(c.before.pendingOffcuts)&&c.before.pendingOffcuts.length>1)check(Array.isArray(c.after.savedOffcuts),'This sheet has multiple off-cuts. Refresh PanelStock and review all off-cuts before completing it.',409);
     if(['catalog','reasons'].includes(c.field)) check(actor.isAdmin || (c.field==='catalog'&&c.before===null&&transferCatalogIds.has(c.id)),'Admin access required',403);
     if(c.field==='photos' && c.before!==null)check(actor.isAdmin,'Only admins may change existing evidence photos',403);

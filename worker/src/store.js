@@ -1,6 +1,8 @@
 import {qaExcelSettings,saveQaExcelConnection,readQaExcelFeed} from './qa-excel.js';
 import {panelProgress} from './panel-progress.js';
 import {qaRecutCandidates,selectQaRecutReplacement} from './qa-recut-selection.js';
+import {cncRecutQueue,reportCncRecuts,scheduleCncRecuts,cncRecutPhoto} from './cnc-recuts.js';
+import {assertCncRecutWrite} from './cnc-recut-write-guard.js';
 import {handleFabricationDisplay,readPublicFabricationDisplay} from './fabrication-display.js';
 import {attestQaAssemblyPanels,qaAssemblyRelation,assemblyCheckPlan,mainQaAssembly,isQaComponent,preserveQaAssemblyIdLinks,qaPanelsById,mainAssemblyCoverage} from './qa-assemblies.js';
 import {qaAssemblyLink} from './qa-assembly-links.js';
@@ -393,7 +395,7 @@ export class InventoryStore extends DurableObject {
       panelItems=panels.filter(panel=>panelQaApplies(panel,byId.get(panel.id),settings.enabledFrom)).map(panel=>{
         const record=byId.get(panel.id);
         return this.qaPanelItem(panel,record,{...panelQaExemptionFields(panel,record,shipped.has(panel.id)),...panelQaResolution(panel,record,panelById,byId,undefined,shipped.has(panel.id))},areaRecords[panel.id]||null);
-      }),itemMap=new Map(panelItems.map(item=>[item.id,item]));
+      }).filter(item=>!item.cncRecutHold),itemMap=new Map(panelItems.map(item=>[item.id,item]));
     for(const item of panelItems){if(item.remakeOf)item.remakeOfReference=itemMap.get(item.remakeOf)?.reference||'';if(item.replacementId)item.replacementReference=itemMap.get(item.replacementId)?.reference||item.replacementReference||'';}
     const gateOrders=new Map(this.read('orders',[]).map(order=>[order.id,order]));
     const metalwork=records.filter(record=>record.kind==='metalwork'&&(!record.gateOrderId||currentGateQaRecord(gateOrders.get(record.gateOrderId),record))).map(record=>({...record,checklistKind:record.gateOrderId?'gate':'metalwork',...(record.gateOrderId?{gateOrder:gateQaOrderMetadata(gateOrders.get(record.gateOrderId))}:{}),status:record.status||'awaiting'})),items=[...panelItems,...metalwork];
@@ -487,7 +489,7 @@ export class InventoryStore extends DurableObject {
   panelCoatingStock() {return [...this.read('app:variants',[]),...this.read('app:offcuts',[]),...this.read('app:catalog',[])];}
   syncPanelLoads() {
     const records=new Map(this.read('qa-checks',[]).filter(record=>record.kind==='panel').map(record=>[record.id,record])),settings=this.qaSettings();
-    const loads=reconcilePanelLoads(this.read('panel-dispatch-loads',[]),this.read('app:cncPanels',[]).filter(panel=>panel.status!=='completed'||panelQaApplies(panel,records.get(panel.id),settings.enabledFrom)),this.read('qa-dispatches',[]),new Date().toISOString(),this.panelCoatingStock());
+    const loads=reconcilePanelLoads(this.read('panel-dispatch-loads',[]),this.read('app:cncPanels',[]).filter(panel=>panel.cncUnusable||panel.cncRecutAggregate||panel.cncRecutRequestId||panel.status!=='completed'||panelQaApplies(panel,records.get(panel.id),settings.enabledFrom)),this.read('qa-dispatches',[]),new Date().toISOString(),this.panelCoatingStock());
     this.write('panel-dispatch-loads',loads);return loads;
   }
   panelDispatchLoads(actor) {
@@ -518,14 +520,15 @@ export class InventoryStore extends DurableObject {
     check(id&&['panel','metalwork'].includes(kind),'Invalid QA item');
     const guard=this.env.QA_MEDIA_ENABLED==='true'?qaWriteGuard(this,kind==='panel'?['qa-panel-area:'+id]:[]):null;
     const records=this.read('qa-checks',[]),index=records.findIndex(record=>record.id===id),existing=index>=0?records[index]:null,cncPanels=this.read('app:cncPanels',[]);
-    let source,panel,assemblyPlan,assemblyReinspection=false;
+    let source,panel,assemblyPlan,assemblyReinspection=false,recutAssemblyReinspection=false;
     if(kind==='panel'){
       panel=cncPanels.find(value=>value.id===id&&value.status==='completed');
       check(panel,'Completed CNC panel not found',404);
       check(!isQaComponent(panel),'This component is checked with its full main panel. Open the main panel’s QA check.',409);
       check(panelQaApplies(panel,existing,settings.enabledFrom),'This panel was completed before QA checks went live',409);
       assertPanelQaResetToken(existing,body);
-      check(!activePanelQaExemption(panel,existing),'Require QA again before recording an inspection for this panel',409);
+      recutAssemblyReinspection=mainAssemblyCoverage(panel,existing,mainQaAssembly(panel,cncPanels,records)).recutAcceptanceRequired===true;
+      check(!activePanelQaExemption(panel,existing)||recutAssemblyReinspection,'Require QA again before recording an inspection for this panel',409);
       check(!['recut','replaced'].includes(existing?.status),'Failed panels require a new CNC recut',409);
       assemblyPlan=assemblyCheckPlan(panel,cncPanels,new Map(records.filter(value=>value.kind==='panel').map(value=>[value.id,value])),body);
       assemblyReinspection=existing?.status==='approved'&&!!assemblyPlan&&!mainAssemblyCoverage(panel,existing,mainQaAssembly(panel,cncPanels,records)).covered;
@@ -542,11 +545,11 @@ export class InventoryStore extends DurableObject {
     if(settings.requireQaPhoto)check(photo,'Add a QA photo');
     if(failed){check(notes,'Add notes for failed QA checks');if(settings.requireFailurePhoto)check(photo,'Add a photo for failed QA checks');}
     if(!failed&&settings.preventSelfApproval&&normalizeUsername(producer)===actor.username)check(settings.allowSelfApprovalOverride&&actor.isAdmin&&overrideReason,settings.allowSelfApprovalOverride?'You cannot approve work you produced. An administrator override requires a reason':'Work must be approved by another person',403);
-    const areaChange=kind==='panel'&&Object.hasOwn(body,'panelArea')?preparePanelArea(this,body,actor,panel,existing):null;
+    const areaChange=kind==='panel'&&Object.hasOwn(body,'panelArea')?preparePanelArea(this,body,actor,panel,existing,{recutAssemblyReinspection}):null;
     const savedArea=kind==='panel'?readPanelAreaWithSticker(this,panel):null;
     const areaSnapshot=kind==='panel'?(areaChange?.value||panelAreaFor(panel,existing,savedArea)):null;
     const now=new Date().toISOString(),attempt={id:crypto.randomUUID(),status,...(assemblyPlan?{assemblyQa:{...assemblyPlan,checkedBy:actor.username,checkedAt:now}}:{}),...(areaSnapshot?{panelArea:areaSnapshot}:{}),...(checklistKind==='gate'?{checklistKind,checklist:definitions.map(([key,label])=>[key,label])}:{}),results,notes,...evidence,checkedBy:actor.username,checkedAt:now,...(overrideReason?{overrideReason}: {})},record=kind==='panel'?{id,kind:'panel',status,latest:attempt,history:inspectionHistoryForReset(existing,attempt),...(existing?.photoAdditions?{photoAdditions:existing.photoAdditions}:{}),...(existing?.qaExemptionHistory?{qaExemptionHistory:existing.qaExemptionHistory,qaExemption:null}:{}),...(existing?.remakeOf?{remakeOf:existing.remakeOf}:{}),...inspectionResetFields(panel,existing,attempt)}:{...existing,status,latest:attempt,history:[...(existing.history||[]),attempt]};
-    if(kind==='panel'&&panel.isRemake===true&&!record.remakeOf){
+    if(kind==='panel'&&panel.isRemake===true&&!panel.cncRecutRequestId&&!record.remakeOf){
       const key=value=>JSON.stringify([cleanText(value.jobReference,120).toLowerCase(),cleanText(value.orderNumber,100).toLowerCase(),cleanText(value.panelNumber,120).toLowerCase()]),targetKey=key(panel),panelMap=qaPanelsById(cncPanels),candidate=records.filter(value=>value.kind==='panel'&&value.id!==id&&value.status==='recut').map(value=>({record:value,panel:panelMap.get(value.id)})).filter(value=>value.panel&&key(value.panel)===targetKey&&String(value.record.latest?.checkedAt||'')<String(panel.completedAt||'')).sort((a,b)=>String(b.record.latest?.checkedAt||'').localeCompare(String(a.record.latest?.checkedAt||'')))[0];
       if(candidate){record.remakeOf=candidate.record.id;const originalIndex=records.findIndex(value=>value.id===candidate.record.id);records[originalIndex]={...candidate.record,...(!failed?{status:'replaced'}:{}),replacementId:id,replacementStatus:status,replacedAt:!failed?now:null};}
     }
@@ -601,7 +604,7 @@ export class InventoryStore extends DurableObject {
     return key==='app:cncPanels'?attestQaAssemblyPanels(this,value):value;
   }
   write(key,value) {
-    if(key==='app:cncPanels'){assertNoArchivedCncPanelIds(this,value);preserveQaAssemblyIdLinks(this,this.read(key,[]),value);}
+    if(key==='app:cncPanels'){assertNoArchivedCncPanelIds(this,value);assertCncRecutWrite(this.read(key,[]),value,{trusted:this._cncRecutMutation===true});preserveQaAssemblyIdLinks(this,this.read(key,[]),value);}
     if(['schedule','schedule-settings','schedule-vehicles','orders','projects','order-projects','users'].includes(key))this.scheduleUpdateToken=null;
     if(key==='workshop-stock'||key.startsWith('backup:'))return this.ctx.storage.transactionSync(()=>writeJsonDocument(this.sql,key,value));
     const raw=JSON.stringify(value);
@@ -753,6 +756,8 @@ export class InventoryStore extends DurableObject {
     if(!actor.isAdmin && (stockChanged||body.changes.some(c=>c.field==='transactions'&&c.before===null&&['receipt','dispatch','damage','offcut_add','transfer'].includes(c.after?.type)))) {
       const cncCompletion=body.changes.some(change=>change?.field==='cncPanels'&&change.before?.status==='pending'&&change.after?.status==='completed');
       const linkedCncDispatch=body.changes.some(change=>change?.field==='transactions'&&change.before===null&&change.after?.type==='dispatch'&&change.after?.source==='cnc');
+      const consumedSheets=new Set(this.read('app:cncPanels',[]).filter(panel=>panel.cncStockConsumed||panel.status==='completed'&&panel.offcutOutcome).map(panel=>JSON.stringify(JSON.parse(cncDuplicateKey(panel)).slice(0,3))));
+      const completionAlreadyConsumed=body.changes.some(change=>change?.field==='cncPanels'&&change.before?.status==='pending'&&change.after?.status==='completed'&&consumedSheets.has(JSON.stringify(JSON.parse(cncDuplicateKey(change.before)).slice(0,3))));
       const deltas=new Map();
       for(const c of body.changes.filter(c=>['variants','offcuts'].includes(c.field))) {
         const key=c.field+':'+(c.after?.sku||c.before?.sku);
@@ -761,7 +766,7 @@ export class InventoryStore extends DurableObject {
       for(const c of body.changes.filter(c=>c.field==='transactions' && !c.before)) {
         const t=c.after;
         if(t.type==='cnc') {
-          check(cncCompletion&&linkedCncDispatch,'CNC activity must accompany a completed sheet',403);
+          check(cncCompletion&&(linkedCncDispatch||completionAlreadyConsumed),'CNC activity must accompany a completed sheet',403);
           continue;
         }
         if(t.type==='transfer') {
@@ -797,7 +802,7 @@ export class InventoryStore extends DurableObject {
       const stockKey=panel=>`${panel.stockItemType||'variant'}:${panel.stockItemId||panel.stockVariantId||''}`;
       const dimensionsKey=(width,height)=>JSON.stringify([Math.max(Number(width),Number(height)),Math.min(Number(width),Number(height))]);
       const resizedSheets=new Set(revisedPanels.filter(change=>stockKey(change.before)!==stockKey(change.after)||dimensionsKey(change.before.sheetWidth,change.before.sheetHeight)!==dimensionsKey(change.after.sheetWidth,change.after.sheetHeight)).flatMap(change=>[sheetKey(change.before),sheetKey(change.after)]));
-      const touchedSheets=new Set(revisedPanels.flatMap(c=>[sheetKey(c.before),sheetKey(c.after)])),sheetStocks=new Map(),reservations=new Map(),keys=new Set();
+      const touchedSheets=new Set(revisedPanels.flatMap(c=>[sheetKey(c.before),sheetKey(c.after)])),sheetStocks=new Map(),reservations=new Map(),keys=new Set(),consumedSheetKeys=new Set([...currentMap('cncPanels').values()].filter(panel=>panel.cncStockConsumed||panel.status==='completed'&&panel.offcutOutcome).map(sheetKey));
       for(const panel of currentMap('cncPanels').values()) {
         const sheet=sheetKey(panel);
         if(touchedSheets.has(sheet)) {
@@ -807,7 +812,7 @@ export class InventoryStore extends DurableObject {
           check(!sheetStocks.has(sheet)||sheetStocks.get(sheet)===stockKey(panel),'Panels on the same CNC sheet must use the same stock item',409);
           sheetStocks.set(sheet,stockKey(panel));
         }
-        if(panel.status!=='pending')continue;
+        if(panel.status!=='pending'||panel.cncRecutAggregate||consumedSheetKeys.has(sheet))continue;
         const stock=stockKey(panel);
         if(!reservations.has(stock))reservations.set(stock,new Set());
         reservations.get(stock).add(sheet);
@@ -1001,6 +1006,11 @@ export class InventoryStore extends DurableObject {
       if(supportStatusPath && method==='POST') return this.updateSupportStatus(supportStatusPath[1],body,actor);
       if(path==='/data' && method==='GET') {check(actor.isAdmin||['factory.stock','factory.receive','factory.dispatch','factory.transfer','factory.damage','factory.cnc','factory.cad','factory.jobs','factory.qa','factory.settings'].some(task=>actor.tasks?.[task]),'You do not have access to this task',403);return ok(this.snapshot());}
       if(path==='/cnc/undo-completion'&&method==='POST')return ok(undoCncCompletion(this,body,actor));
+      if(path==='/cnc/recuts'&&method==='GET')return ok(cncRecutQueue(this,actor));
+      if(path==='/cnc/recuts/report'&&method==='POST')return ok(reportCncRecuts(this,body,actor));
+      if(path==='/cnc/recuts/schedule'&&method==='POST')return ok(scheduleCncRecuts(this,body,actor));
+      const recutPhotoPath=path.match(/^\/cnc\/recuts\/photo\/([a-zA-Z0-9-]{16,100})$/);
+      if(recutPhotoPath&&method==='GET')return ok(cncRecutPhoto(this,recutPhotoPath[1],actor));
       if(path==='/cnc/stickers/context'&&method==='GET')return ok(cncStickerContext(this,actor));
       if(path==='/cnc/panel-id'&&method==='POST')return ok(correctCompletedPanelId(this,body,actor));
       if(path==='/cnc/order-project'&&method==='POST')return ok(correctCncOrderProject(this,body,actor));

@@ -5,6 +5,7 @@ import {sameQaOrder,sameQaReference,panelQaResolution} from './qa-resolution.js'
 import {qaQueueItem} from './qa-queue.js';
 import {panelQaApplies} from './qa-panel-reset.js';
 import {readyOrderIds,notifyReadyOrders} from './order-notifications.js';
+import {isCncUsable} from './cnc-recut-state.js';
 
 const receiptPrefix='qa-recut-selection:';
 const validId=value=>typeof value==='string'&&value.length>0&&value.length<=100&&value===value.trim();
@@ -18,6 +19,7 @@ function stateFor(store,id,actor){
  const matchingPanels=panels.filter(panel=>panel.id===id),matchingRecords=records.filter(record=>record.id===id);
  check(matchingPanels.length===1&&matchingRecords.length===1,'This panel has conflicting or missing saved identities. Refresh QA.',409);
  const panel=matchingPanels[0],record=matchingRecords[0];
+ check(isCncUsable(panel),'This CNC part is unusable. Schedule its replacement from CNC Tracker.',409);
  check(panel.status==='completed'&&record.kind==='panel'&&['recut','rework','replaced'].includes(record.status)&&failed(record),'Active panel recut not found',404);
  check(!isQaComponent(panel),'This component is checked with its full main panel. Review the main panel’s QA instead.',409);
  const shipped=new Set([...loads.filter(load=>load.legs?.length||['dispatched_to_site','at_powder_coaters','dispatched_to_powder_coaters'].includes(load.status)).flatMap(load=>load.panelIds||[]),...dispatches.flatMap(dispatch=>(dispatch.lines||[]).filter(line=>line.kind==='panel').map(line=>line.id))]);
@@ -42,7 +44,7 @@ function needsMatchingReference(state,panel){
 }
 function candidateFor(state,panel){
  const {panels,records,record,shipped,ancestors}=state,id=panel.id;
- if(!validId(id)||ancestors.has(id)||!['pending','completed'].includes(panel.status)||isQaComponent(panel)||!sameQaOrder(state.panel,panel)||shipped.has(id))return null;
+ if(!validId(id)||ancestors.has(id)||!isCncUsable(panel)||!['pending','completed'].includes(panel.status)||isQaComponent(panel)||!sameQaOrder(state.panel,panel)||shipped.has(id))return null;
  if(panels.filter(value=>value.id===id).length!==1)return null;
  for(const ancestor of panels.filter(value=>ancestors.has(value.id))){
   if(needsMatchingReference(state,ancestor)&&!sameQaReference(ancestor,panel))return null;

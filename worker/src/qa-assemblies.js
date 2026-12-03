@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {readCncStickerContext,cncStickerPhysicalSignature} from './cnc-sticker-review.js';
 import {requireCondition as check} from './security.js';
 import {readCncProjectPhysicalContext} from './cnc-project-physical-context.js';
+import {isCncUsable,isCncUnusable,isCncAggregate,resolveCncReplacement} from './cnc-recut-state.js';
 
 const proof=Symbol('server-validated-qa-assembly'),members=Symbol('qa-assembly-all-records'),graphs=new WeakMap();
 export function qaPanelsById(panels){const map=new Map(panels.map(panel=>[panel.id,panel]));Object.defineProperty(map,members,{value:panels});const graph=relationshipGraph(panels);graphs.set(map,graph);graphs.set(panels,graph);return map;}
@@ -47,11 +48,13 @@ export function attestQaAssemblyPanels(store,panels){
 
 function relationshipGraph(all){
   const ids=new Map(),parents=new Map(),relations=new Map();
-  for(const panel of all){ids.set(panel.id,(ids.get(panel.id)||0)+1);if(panel[proof]?.role!=='cap'&&(!capReference(panel)||panel[proof]?.role==='main')){const key=JSON.stringify([normal(panel.jobReference),normal(panel.orderNumber),normal(panel.panelNumber)]),group=parents.get(key)||[];group.push(panel);parents.set(key,group);}}
+  for(const panel of all){ids.set(panel.id,(ids.get(panel.id)||0)+1);if(isCncUsable(panel)&&panel[proof]?.role!=='cap'&&(!capReference(panel)||panel[proof]?.role==='main')){const key=JSON.stringify([normal(panel.jobReference),normal(panel.orderNumber),normal(panel.panelNumber)]),group=parents.get(key)||[];group.push(panel);parents.set(key,group);}}
+  const byId=new Map(all.map(panel=>[panel.id,panel]));
   for(const panel of all){
+    if(isCncAggregate(panel)||isCncUnusable(panel)&&resolveCncReplacement(panel,byId))continue;
     const trusted=panel?.[proof],parsed=capReference(panel);if(trusted?.role==='main'||trusted?.role!=='cap'&&!parsed)continue;
     const parentReference=trusted?.parentReference||parsed?.parentReference||'',side=trusted?.side||parsed?.side||null,ambiguousReference=trusted?.role!=='cap'&&parsed?.ambiguous===true;
-    let candidates=ambiguousReference?[]:trusted?.role==='cap'?all.filter(value=>value?.id===trusted.mainPanelId&&value.id!==panel.id&&value[proof]?.role!=='cap'&&(!capReference(value)||value[proof]?.role==='main')&&sameAssemblyOrder(panel,value)):(parents.get(JSON.stringify([normal(panel.jobReference),normal(panel.orderNumber),normal(parentReference)]))||[]).filter(value=>value.id!==panel.id);
+    let candidates=ambiguousReference?[]:trusted?.role==='cap'?all.filter(value=>isCncUsable(value)&&value?.id===trusted.mainPanelId&&value.id!==panel.id&&value[proof]?.role!=='cap'&&(!capReference(value)||value[proof]?.role==='main')&&sameAssemblyOrder(panel,value)):(parents.get(JSON.stringify([normal(panel.jobReference),normal(panel.orderNumber),normal(parentReference)]))||[]).filter(value=>value.id!==panel.id);
     const stableUnique=candidates.length===1&&ids.get(candidates[0].id)===1&&ids.get(panel.id)===1;
     relations.set(panel,{role:'cap',mainPanelId:stableUnique?candidates[0].id:null,parentReference:parentReference||candidates[0]?.panelNumber||'',side,linkState:ambiguousReference?'ambiguous':stableUnique?'linked':candidates.length?'ambiguous':'orphan',source:trusted?.source||'ep_suffix',linkRevision:trusted?.coverageRevision??trusted?.revision??('inferred:'+(stableUnique?candidates[0].id:''))});
   }
@@ -60,6 +63,7 @@ function relationshipGraph(all){
 export function qaAssemblyRelation(panel,panels){const graph=graphs.get(panels)||relationshipGraph(allPanels(panels));return graph.get(panel)||[...graph].find(([member])=>member.id===panel?.id)?.[1]||null;}
 
 const issueFor=(panel,record)=>{
+  if(!isCncUsable(panel))return 'Component is unusable and requires a CNC recut';
   if(panel?.status!=='completed')return 'Component has not been cut';
   if(['recut','rework'].includes(record?.status))return 'Component has a failed QA inspection';
   if(record?.status==='replaced'||record?.replacementId||record?.remakeOf)return 'Component has a recut or replacement relationship';
@@ -68,7 +72,7 @@ const issueFor=(panel,record)=>{
   return '';
 };
 const assemblyPhysicalSignature=panel=>{const current=cncStickerPhysicalSignature(panel);return panel[proof]?.currentPhysicalSignature===current?panel[proof].physicalSignature:current;};
-const capSnapshot=(panel,record,relation)=>({id:panel.id,status:panel.status,cutAt:panel.completedAt??null,physicalSignature:assemblyPhysicalSignature(panel),linkRevision:relation.linkRevision,mainPanelId:relation.mainPanelId,qaStatus:record?.status||'awaiting',attemptId:record?.latest?.id||null,attemptAt:record?.latest?.checkedAt||null,attemptStatus:record?.latest?.status||null,attemptResults:record?.latest?.results||null,resetId:record?.qaReset?.id||null,resetPending:record?.qaReset?.pending===true,replacementId:record?.replacementId||null,remakeOf:record?.remakeOf||null});
+const capSnapshot=(panel,record,relation)=>({id:panel.id,status:panel.status,cutAt:panel.completedAt??null,physicalSignature:assemblyPhysicalSignature(panel),linkRevision:relation.linkRevision,mainPanelId:relation.mainPanelId,qaStatus:record?.status||'awaiting',attemptId:record?.latest?.id||null,attemptAt:record?.latest?.checkedAt||null,attemptStatus:record?.latest?.status||null,attemptResults:record?.latest?.results||null,resetId:record?.qaReset?.id||null,resetPending:record?.qaReset?.pending===true,replacementId:record?.replacementId||null,remakeOf:record?.remakeOf||null,...(isCncUnusable(panel)?{cncUnusable:panel.cncUnusable}:{}),...(panel.cncRecutRequestId?{cncRecutRequestId:panel.cncRecutRequestId}:{})});
 export function mainQaAssembly(panel,panels,records){
   if(!panel)return null;
   const all=allPanels(panels),byQa=records instanceof Map?records:new Map(records.map(value=>[value.id,value]));
@@ -77,10 +81,11 @@ export function mainQaAssembly(panel,panels,records){
   if(!caps.length)return null;
   const snapshots=caps.map(({component,relation})=>capSnapshot(component,byQa.get(component.id),relation));
   const signature=hash({mainPanelId:panel.id,mainCutAt:panel.completedAt??null,mainPhysicalSignature:assemblyPhysicalSignature(panel),caps:snapshots});
-  return {role:'main',signature,caps:caps.map(({component,relation},index)=>({id:component.id,reference:component.panelNumber||'',sheetNumber:component.sheetNumber??'',side:relation.side,linkState:relation.linkState,status:component.status,cutAt:component.completedAt??null,qaStatus:byQa.get(component.id)?.status||'awaiting',issues:[issueFor(component,byQa.get(component.id))].filter(Boolean),snapshot:snapshots[index]})),issues:[],snapshot:{signature,mainPanelId:panel.id,caps:snapshots}};
+  return {role:'main',signature,caps:caps.map(({component,relation},index)=>({id:component.id,reference:component.panelNumber||'',sheetNumber:component.sheetNumber??'',side:relation.side,linkState:relation.linkState,status:component.status,cutAt:component.completedAt??null,qaStatus:byQa.get(component.id)?.status||'awaiting',...(isCncUnusable(component)?{cncUnusable:true}:{}),...(component.cncRecutRequestId?{cncRecutRequestId:component.cncRecutRequestId}:{}),issues:[issueFor(component,byQa.get(component.id))].filter(Boolean),snapshot:snapshots[index]})),issues:[],snapshot:{signature,mainPanelId:panel.id,caps:snapshots}};
 }
 export function mainAssemblyCoverage(panel,record,assembly){
   if(!assembly)return {covered:true,issues:[]};
+  if(assembly.caps.some(cap=>cap.cncUnusable))return {covered:false,issues:['A component is unusable and requires a CNC recut']};
   if(assembly.caps.some(cap=>cap.status!=='completed'))return {covered:false,issues:['Every component must be cut before the full panel can pass QA']};
   if(record?.status==='approved'&&record.latest?.status==='approved'&&record.latest?.assemblyQa?.signature===assembly.signature)return {covered:true,issues:[]};
   const issues=assembly.caps.flatMap(cap=>cap.issues.map(value=>`${cap.reference||cap.id}: ${value}`));
@@ -90,14 +95,21 @@ export function mainAssemblyCoverage(panel,record,assembly){
   const checked=Date.parse(record?.latest?.checkedAt);
   if(record?.status==='approved'&&record.latest?.status==='approved'&&Number.isFinite(checked)&&(!Number.isFinite(Date.parse(panel.completedAt))||Date.parse(panel.completedAt)<=checked)&&assembly.caps.every(cap=>Number.isFinite(Date.parse(cap.cutAt))&&Date.parse(cap.cutAt)<=checked)&&!record.latest?.assemblyQa)return {covered:true,issues:[]};
   // A real main exemption covers its assembly without inventing an inspection.
-  if(record?.status==='not_required')return {covered:true,issues:[]};
+  if(record?.status==='not_required'){
+    const recutCaps=assembly.caps.filter(cap=>cap.cncRecutRequestId),granted=Date.parse(record.qaExemption?.at);
+    if(recutCaps.length&&(!Number.isFinite(granted)||recutCaps.some(cap=>!Number.isFinite(Date.parse(cap.cutAt))||Date.parse(cap.cutAt)>granted)))
+      return {covered:false,recutAcceptanceRequired:true,issues:['The recut component needs a fresh full-panel QA inspection or a renewed QA exemption']};
+    return {covered:true,issues:[]};
+  }
   return {covered:false,issues:['The full panel needs a current QA inspection covering its components']};
 }
 export function assemblyCheckPlan(panel,panels,records,body){
+  check(isCncUsable(panel),'This CNC part is unusable. Cut its replacement before QA.',409);
   check(!qaAssemblyRelation(panel,panels),'This component is checked with its full main panel. Open the main panel’s QA check.',409);
   const assembly=mainQaAssembly(panel,panels,records);
   if(!assembly){check(body.expectedAssemblySignature===undefined||body.expectedAssemblySignature===null||body.expectedAssemblySignature==='','This panel’s components changed. Refresh and review the full panel before QA.',409);return null;}
   check(body.expectedAssemblySignature===assembly.signature,'This panel’s components changed. Refresh and review the full panel before QA.',409);
+  check(!assembly.caps.some(cap=>cap.cncUnusable),'An included component is unusable. Cut and link its replacement before checking the full panel.',409);
   check(assembly.caps.every(cap=>cap.status==='completed'),'Cut every component before checking the full panel',409);
   return assembly.snapshot;
 }

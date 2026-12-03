@@ -1,4 +1,5 @@
 import {isQaComponent} from './qa-assemblies.js';
+import {isCncUsable} from './cnc-recut-state.js';
 import {readCncStickerContext} from './cnc-sticker-review.js';
 import {cncFabricationAreaFor} from './cnc-fabrication-area.js';
 import {requireCondition as check} from './security.js';
@@ -20,7 +21,7 @@ export function normalizePanelArea(input){
   return {method:'manual',areaM2:Number(input.areaM2)};
 }
 export function panelAreaFor(panel,record,saved){
-  if(isQaComponent(panel))return null;
+  if(!isCncUsable(panel)||isQaComponent(panel))return null;
   // A reset deliberately suppresses historical inspection and CNC fallbacks.
   // An explicit area save replaces this tombstone without changing that history.
   if(saved?.value===null&&typeof saved.resetId==='string'&&saved.resetId)return null;
@@ -36,12 +37,13 @@ export function panelAreaFor(panel,record,saved){
   return null;
 }
 export function panelAreaFields(panel,record,saved){return {panelArea:panelAreaFor(panel,record,saved),panelAreaRevision:saved?.revision||0};}
-export function preparePanelArea(store,body,actor,panel,record){
+export function preparePanelArea(store,body,actor,panel,record,{recutAssemblyReinspection=false}={}){
   check(actor.isAdmin||actor.tasks?.['factory.qa']===true,'Complete QA checks access is required',403);
   check(panel?.status==='completed','Choose a completed CNC panel',409);
+  check(isCncUsable(panel),'Unusable CNC parts cannot receive production area or QA. Cut their replacement first.',409);
   check(!isQaComponent(panel),'This component’s area is included in the full main panel. Record the combined area on the main panel.',409);
   check(!record||record.kind==='panel','This QA identity is not a panel',409);
-  check(!['recut','replaced','not_required'].includes(record?.status),'Record area for a panel awaiting or approved QA',409);
+  check(!['recut','replaced'].includes(record?.status)&&(record?.status!=='not_required'||recutAssemblyReinspection===true),'Record area for a panel awaiting or approved QA',409);
   const saved=store.read('qa-panel-area:'+panel.id,null),value=normalizePanelArea(body.panelArea);
   check(body.cutAt===(panel.completedAt||null),'This panel’s CNC completion changed. Refresh QA Centre.',409);
   check(body.expectedAttemptId===(record?.latest?.id||null),'This QA inspection changed. Refresh QA Centre.',409);

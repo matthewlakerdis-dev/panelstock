@@ -1,5 +1,6 @@
 import {requireCondition as check} from './security.js';
 import {createHash} from 'node:crypto';
+import {isCncUsable} from './cnc-recut-state.js';
 
 const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
 export const qaProductionSignature=panel=>createHash('sha256').update(JSON.stringify(canonical(panel))).digest('hex');
@@ -8,7 +9,7 @@ const inspected=record=>!!record?.latest||(Array.isArray(record?.history)&&recor
 
 export function activePanelQaExemption(panel,record){
   const exemption=record?.qaExemption;
-  return !!panel&&panel.status==='completed'&&record?.kind==='panel'&&record.status==='not_required'&&!inspected(record)&&
+  return isCncUsable(panel)&&panel.status==='completed'&&record?.kind==='panel'&&record.status==='not_required'&&!inspected(record)&&
     !!exemption?.id&&!exemption.invalidatedAt&&exemption.cutAt===cutAt(panel)&&exemption.productionSignature===qaProductionSignature(panel);
 }
 
@@ -17,7 +18,7 @@ export function effectivePanelQaStatus(panel,record){
 }
 
 export function panelQaExemptionFields(panel,record,shipped=false){
-  const active=activePanelQaExemption(panel,record),status=effectivePanelQaStatus(panel,record),completed=panel?.status==='completed';
+  const active=activePanelQaExemption(panel,record),status=effectivePanelQaStatus(panel,record),completed=isCncUsable(panel)&&panel.status==='completed';
   return {
     qaStatus:status,qaExemption:record?.qaExemption?{...record.qaExemption,active}:null,
     qaExemptionHistory:record?.qaExemptionHistory||[],qaProductionSignature:panel?qaProductionSignature(panel):'',

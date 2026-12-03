@@ -70,7 +70,7 @@ export function fabricationSnapshot({projects,settings,panels,qaRecords,areas,di
     const id=names.get(projectKey(row.Project)),m=metrics.get(id);if(!m)continue;
     if(row.Status!=='Completed'){m.pendingSheets++;continue;}
     const area=Number(row['Panel area (m²)'])||0;
-    if(area<=0)m.unmeasuredCncSheets++;
+    if(area<=0||row.usableAreaIncomplete)m.unmeasuredCncSheets++;
     m.completedSheets++;m.cncM2+=area;
     if(row['Date completed']===statisticsDate)m.cncTodayM2+=area;
   }
