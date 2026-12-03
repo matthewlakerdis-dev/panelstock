@@ -26,7 +26,7 @@ test('production assets are local and obsolete patch workflows stay removed',()=
 test('both apps expose secured panel and metalwork QA with CNC operator traceability',()=>{
  for(const html of readAppBundles()){
   assert.match(html,/function QaCenter\(/);
-  assert.match(html,/BAKED_WORKER_URL\+"\/qa"/);
+  assert.match(html,/BAKED_WORKER_URL\+"\/qa\/queue"/);
   assert.match(html,/BAKED_WORKER_URL\+"\/qa\/check(?:\?view=queue)?"/);
   assert.doesNotMatch(html,/BAKED_WORKER_URL\+"\/qa\/metalwork(?:\?view=queue)?"/);
   assert.doesNotMatch(html,/"Add metalwork"|"Add metalwork for QA"/);

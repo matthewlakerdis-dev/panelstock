@@ -37,6 +37,8 @@ import {handlePurchaseRequests,handleNexviaRequestWorker,renamePurchaseRequestOw
 import {handleGateComponents,gateComponentOrders} from './gate-components.js';
 import {dispatchQueue} from './dispatch-queue.js';
 import {gateProductionReportRows} from './gate-production-report.js';
+import {isGateOrder} from './gate-order-progress.js';
+import {matchesProductionAreaScope,productionAreaOptions} from './production-area-scope.js';
 import {validTrackerPdfLink} from './tracker-order-pdf.js';
 import {orderTypeFields,gateColourItems} from './order-type-fields.js';
 import {ensureSchema,isWriteQuotaError} from './schema.js';
@@ -1574,10 +1576,22 @@ export class InventoryStore extends DurableObject {
     return ok({ok:true,order:orders[index]});
   }
   readPublicCnc() {return this.read('app:cncPanels',[]);}
-  readPublicCncExcelData(includeGates=false,includeFabrication=false,qaRecords) {
+  readProductionAreaOptions() {
+    return productionAreaOptions(this.readPublicCnc(),this.read('orders',[]).filter(isGateOrder));
+  }
+  readPublicCncExcelData(includeGates=false,includeFabrication=false,qaRecords,scope) {
     // Project large panel records before RPC; one read supplies a complete report.
     const panels=this.readPublicCnc();
-    return {rows:buildCncExcelRows(panels.map(panel=>({...panel,panelNumber:normalizeCncInput(panel).panelNumber})),splitDateTimeForExport),...(includeGates?{gateRows:this.readPublicGateProduction()}:{}),...(includeFabrication?{fabricationRows:fabricationProductionReportRows(panels,qaRecords??this.readQaForDispatch(),readPanelAreas(this))}:{})};
+    const selected=scope?panels.filter(panel=>matchesProductionAreaScope(panel.jobReference,panel.orderNumber,scope)):panels;
+    const rows=buildCncExcelRows(selected.map(panel=>({...panel,panelNumber:normalizeCncInput(panel).panelNumber})),splitDateTimeForExport);
+    const result={rows};
+    if(includeGates)result.gateRows=this.readPublicGateProduction(scope);
+    if(includeFabrication){
+      const fabrication=fabricationProductionReportRows(panels,qaRecords??this.readQaForDispatch(),readPanelAreas(this));
+      const selectedIds=scope?new Set(selected.map(panel=>panel.id)):null;
+      result.fabricationRows=selectedIds?fabrication.filter(row=>selectedIds.has(row.id)):fabrication;
+    }
+    return result;
   }
   readPublicTrackerWorkbookData() {
     // Capture every worksheet synchronously before crossing the RPC boundary.
@@ -1589,7 +1603,11 @@ export class InventoryStore extends DurableObject {
   readWorkshopReportingState(){return readWorkshopReportingState(this.sql);}
   gatePreviewHealth(){return {ready:this.env.GATE_COMPONENTS_ENABLED==='true'&&this.read('initialized',false),staging:this.env.SITE_ID!=='panelstock'};}
   readPublicGateProgress(qaRecords=this.readQaForDispatch()) {return gateComponentOrders(this.read('orders',[]),qaRecords,this.read('schedule',[])).map(order=>({...Object.fromEntries(['project','villa','orderNumber','orderType','colour','status','drawn','scheduledForProduction','areaM2','legacyStages'].map(key=>[key,order[key]])),components:order.components.map(component=>({...Object.fromEntries(['label','set','drawn','qaStatus','checkedBy','checkedAt','ready'].map(key=>[key,component[key]])),shipment:component.shipment?{at:component.shipment.at}:null,delivery:component.delivery?{at:component.delivery.at}:null}))}));}
-  readPublicGateProduction() {return gateProductionReportRows(ordersWithCompletionDates(this,this.read('orders',[])));}
+  readPublicGateProduction(scope) {
+    const orders=this.read('orders',[]);
+    const selected=scope?orders.filter(order=>matchesProductionAreaScope(order.project,order.orderNumber,scope)):orders;
+    return gateProductionReportRows(ordersWithCompletionDates(this,selected));
+  }
   readPublicSiteOrders(qaRecords=this.readQaForDispatch()) {return buildSiteOrderRows(this.ordersWithDrawingProgress(),this.read('app:cncPanels',[]),migrateQaRecords(qaRecords).records,this.read('panel-dispatch-loads',[]),this.panelCoatingStock(),this.read('schedule',[]));}
   orderDrawingProjects() {
     const projects=[];

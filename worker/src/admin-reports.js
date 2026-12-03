@@ -44,7 +44,10 @@ export function productionAreaPdfFilename(report, filters) {
   const grouping = {daily:'Daily', weekly:'Weekly', monthly:'Monthly'}[period];
   const range = from && to ? (from === to ? from : `${from}_to_${to}`)
     : from ? `From_${from}` : to ? `Through_${to}` : 'All-Periods';
-  return `Production-m2_${productLabel}_${grouping}_${range}.pdf`;
+  const safeFilePart = value => value.normalize('NFKD').replace(/[^A-Za-z0-9-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,48);
+  const project = filters.get('project')?.trim(), order = filters.get('order')?.trim();
+  const scope = project ? '_Project-'+(safeFilePart(project)||'Selected')+(order?'_Order-'+(safeFilePart(order)||'Selected'):'') : '';
+  return `Production-m2_${productLabel}_${grouping}_${range}${scope}.pdf`;
 }
 
 async function buildProductionAreaReport(store, {period, product}, filters) {
@@ -52,9 +55,12 @@ async function buildProductionAreaReport(store, {period, product}, filters) {
   const start = from ? periodStart(from, period) : '';
   const end = to ? periodStart(to, period) : '';
   if (start && end && start > end) throw new HttpError(400, 'From must be on or before To.');
+  const project = filters.get('project')?.trim() || '', order = filters.get('order')?.trim() || '';
+  if (order && !project) throw new HttpError(400, 'Choose a project before selecting an order.');
+  if (project.length > 160 || order.length > 120) throw new HttpError(400, 'Invalid project or order.');
   const includePanels = product !== 'gates';
   const includeGates = product !== 'panels';
-  const {rows, gateRows, fabricationRows} = await store.readPublicCncExcelData(includeGates,includePanels);
+  const {rows, gateRows, fabricationRows} = await store.readPublicCncExcelData(includeGates,includePanels,undefined,project?{project,order}:undefined);
   const dateLabel = dateLabels[period];
   const columns = [
     dateLabel,
@@ -76,7 +82,7 @@ async function buildProductionAreaReport(store, {period, product}, filters) {
     'Total area (m²)': row.totalArea
   }));
   return filters.get('format') === 'pdf'
-    ? createProductionAreaPdf({columns, data, product, period, from, to})
+    ? createProductionAreaPdf({columns, data, product, period, from, to, project, order})
     : buildXlsxBytes(data, columns);
 }
 const siteDate = serial => Number.isFinite(serial)

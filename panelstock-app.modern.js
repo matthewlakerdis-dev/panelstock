@@ -14703,8 +14703,10 @@ ${xrefStart}
             email:sendReportNow,
             recipients:emailConfig.recipients || [],
             loadQa:loadQaReports,
+            loadQaInspection,
             downloadQaOverview,
             QaReport,
+            loadProductionOptions,
             download:downloadReport
           }),
           tab === "audit" && isAdmin && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(AuditCenter, { transactions, onExportExcel:exportActivityExcel, onExportPDF:exportActivityPDF }),
@@ -17781,11 +17783,23 @@ function compareCncOrders(a, b) {
     const pieceView=(item,index,previous=false)=>{const latest=item.latest||(item.history||[])[(item.history||[]).length-1],attempts=attemptsFor(item),results=Object.values(latest?.results||{}),checkSummary=results.length?`${results.filter(value=>value==="pass").length} pass · ${results.filter(value=>value==="fail").length} fail · ${results.filter(value=>value==="na").length} N/A`:"No inspection recorded";return h("section",{key:previous?`archive-${index}-${item.id||item.qaId||"piece"}`:item.id||item.qaId||index,className:"rounded-xl border border-slate-300 bg-white p-4"},h("div",{className:"flex flex-wrap items-start justify-between gap-3"},h("div",null,h("h3",{className:"text-sm font-semibold text-slate-900"},`${item.set==null?"":`Set ${item.set} · `}${item.label||item.reference||"Gate piece"}`),h("p",{className:"mt-1 text-xs text-slate-500"},`${item.componentKind||"Piece"} · Qty ${item.quantity??1}${item.reference&&item.reference!==item.label?" · "+item.reference:""}`)),h("span",{className:"rounded-full px-2.5 py-1 text-xs font-semibold "+tone(item.status)},label(item.status))),h("p",{className:"mt-3 text-xs text-slate-600"},`${latest?.checkedBy||"No inspector recorded"} · ${date(latest?.checkedAt)} · ${checkSummary}`),!previous&&h("button",{type:"button",disabled:!item.qaId,onClick:()=>inspect(item,report),className:"mt-3 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-cyan-800 disabled:opacity-50"},"Inspection details"),item.reason&&h("p",{className:"mt-2 text-xs text-slate-600"},item.reason),item.shipment&&h("p",{className:"mt-2 text-xs text-slate-600"},`Dispatched ${date(item.shipment.at)} · ${item.shipment.by||"Unknown"}`),item.delivery&&h("p",{className:"mt-2 text-xs text-slate-600"},`Delivered ${date(item.delivery.at)} · ${item.delivery.receivedBy||item.delivery.by||"Unknown"}`),attempts.length?attempts.map((attempt,attemptIndex)=>attemptView(item,attempt,attemptIndex)):h("p",{className:"mt-3 text-sm text-slate-500"},item.status==="missing"?"This expected piece has no current QA entry.":"No saved inspection or photo evidence for this piece."));};
     return h("div",{className:"mx-auto max-w-5xl px-4 py-5"},h("div",{className:"mb-4 flex flex-wrap items-center justify-between gap-3"},h("button",{type:"button",onClick:close,className:"text-sm font-semibold text-cyan-800"},"← Back to QA Centre"),h("button",{type:"button",onClick:download,className:"rounded-lg bg-cyan-800 px-4 py-2.5 text-sm font-semibold text-white"},"Download Gate QA PDF")),h("header",{className:"rounded-xl border border-slate-300 bg-white p-5",style:{borderTop:"4px solid #00abc4"}},h("p",{className:"text-sm font-bold uppercase tracking-wide text-slate-800"},"Lennox Facades"),h("div",{className:"mt-3 flex flex-wrap items-start justify-between gap-3"},h("div",null,h("h1",{className:"text-xl font-semibold text-slate-900"},"Gate QA overview"),h("p",{className:"mt-1 text-sm text-slate-600"},`${report.project||"No project"} · Order ${report.orderNumber}`)),h("span",{className:"rounded-full px-3 py-1 text-xs font-semibold "+tone(report.status)},label(report.status))),h("dl",{className:"mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3"},[["Villa",report.villa||"—"],["Type",report.orderType||"Gate"],["Colour",report.colour||"—"],["Area",report.areaM2==null?"—":`${report.areaM2} m²`],["Order status",String(report.orderStatus||"—").replace(/_/g," ")],["Drawn",report.drawn?"Complete":"Pending"]].map(([name,value])=>h("div",{key:name},h("dt",{className:"text-xs text-slate-500"},name),h("dd",{className:"mt-1 font-semibold text-slate-800"},value)))),h("p",{className:"mt-4 text-xs text-slate-500"},`Generated ${date(report.generatedAt)} by ${report.generatedBy||"Unknown"}. Includes every expected piece and set in this order.`)),error&&h("p",{role:"alert",className:"mt-3 text-sm text-red-700"},error),(report.mappingIssues||[]).length>0&&h("aside",{role:"alert",className:"mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"},h("strong",null,"Gate QA linking requires review"),h("ul",{className:"mt-2 list-disc space-y-1 pl-5"},report.mappingIssues.map((issue,index)=>h("li",{key:index},issue)))),h("dl",{className:"mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4"},[["Expected pieces",summary.total],["Total quantity",summary.totalQuantity],["Approved",summary.approved],["Recut required",summary.recut],["Awaiting QA",summary.awaiting],["Missing QA",summary.missing],["Dispatched",summary.dispatched],["Delivered",summary.delivered]].map(([name,value])=>h("div",{key:name,className:"rounded-lg border border-slate-300 bg-white p-3"},h("dt",{className:"text-xs text-slate-500"},name),h("dd",{className:"mt-1 text-lg font-semibold text-slate-900"},value??0)))),h("section",{className:"mt-5"},h("h2",{className:"mb-3 text-base font-semibold text-slate-900"},"Current pieces and sets"),h("div",{className:"space-y-4"},report.items.map((item,index)=>pieceView(item,index)))),report.previousQa.length>0&&h("section",{className:"mt-6 border-t border-slate-300 pt-5"},h("h2",{className:"text-base font-semibold text-slate-800"},"Previous revision QA"),h("p",{className:"mt-1 text-xs text-slate-500"},"Retained inspection history. These entries do not count toward the current order's approval."),h("div",{className:"mt-3 space-y-4"},report.previousQa.map((item,index)=>pieceView(item,index,true)))));
   }
+  async function loadProductionOptions() {
+    const response=await PanelStock.apiFetch(BAKED_WORKER_URL+"/reports/production-area-options");
+    const result=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(result.error||"Projects and orders could not be loaded.");
+    return result.projects||[];
+  }
   async function loadQaReports() {
-    const response = await PanelStock.apiFetch(BAKED_WORKER_URL+"/qa");
+    const response = await PanelStock.apiFetch(BAKED_WORKER_URL+"/qa/queue");
     const result = await response.json().catch(()=>({}));
-    if(!response.ok)throw new Error(result.error || "QA reports could not be loaded.");
+    if(!response.ok||!Array.isArray(result.items))throw new Error(result.error || "QA reports could not be loaded.");
     return result;
+  }
+  async function loadQaInspection(id) {
+    const response = await PanelStock.apiFetch(BAKED_WORKER_URL+"/qa/items/"+encodeURIComponent(id));
+    const result = await response.json().catch(()=>({}));
+    if(!response.ok||result.item?.id!==id)throw new Error(result.error||"The inspection could not be loaded.");
+    return result.item;
   }
   function QaReport({report,onBack}) {
     return import_react.createElement(QaCenter,{username:PanelStock.username,isAdmin:true,canManage:true,initialReport:report,onReportBack:onBack});
