@@ -5139,7 +5139,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function _saveReceipt() {
     _saveReceipt = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee46(event) {
-      var version, owner, draft, form, invalid, details, _form$querySelector9, canvas, _iterator0, _step0, control, body, file, response, _result16, _t52, _t53, _t54, _t55;
+      var version, owner, draft, form, invalid, details, _form$querySelector9, canvas, _iterator0, _step0, control, body, file, response, _result16, _t52, _t53, _t54, _t55, _t56;
       return _regenerator().w(function (_context47) {
         while (1) switch (_context47.p = _context47.n) {
           case 0:
@@ -5231,16 +5231,17 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             }
             throw Error('The delivery photo is unavailable on this device. Attach it again or remove it.');
           case 8:
-            _t52 = draft.deliveryPhoto.id;
-            _t53 = draft.deliveryPhoto.name;
+            _t52 = body;
+            _t53 = draft.deliveryPhoto.id;
+            _t54 = draft.deliveryPhoto.name;
             _context47.n = 9;
             return attachmentData(file);
           case 9:
-            _t54 = _context47.v;
-            body.deliveryPhoto = {
-              id: _t52,
-              name: _t53,
-              data: _t54
+            _t55 = _context47.v;
+            _t52.deliveryPhoto = {
+              id: _t53,
+              name: _t54,
+              data: _t55
             };
           case 10:
             if (!(version !== sessionVersion || (session === null || session === void 0 ? void 0 : session.username) !== owner)) {
@@ -5300,8 +5301,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 17:
             _context47.p = 17;
-            _t55 = _context47.v;
-            if (version === sessionVersion && (session === null || session === void 0 ? void 0 : session.username) === owner) draft.error = _t55.message;
+            _t56 = _context47.v;
+            if (version === sessionVersion && (session === null || session === void 0 ? void 0 : session.username) === owner) draft.error = _t56.message;
           case 18:
             _context47.p = 18;
             if (version === sessionVersion && (session === null || session === void 0 ? void 0 : session.username) === owner) {
@@ -5533,7 +5534,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function _saveOrderTypeCorrection() {
     _saveOrderTypeCorrection = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee47(event) {
-      var draft, version, owner, response, _result17, _t56;
+      var draft, version, owner, response, _result17, _t57;
       return _regenerator().w(function (_context48) {
         while (1) switch (_context48.p = _context48.n) {
           case 0:
@@ -5605,8 +5606,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 8:
             _context48.p = 8;
-            _t56 = _context48.v;
-            if (version === sessionVersion && (session === null || session === void 0 ? void 0 : session.username) === owner && orderTypeEditor === draft) draft.error = _t56.message;
+            _t57 = _context48.v;
+            if (version === sessionVersion && (session === null || session === void 0 ? void 0 : session.username) === owner && orderTypeEditor === draft) draft.error = _t57.message;
           case 9:
             _context48.p = 9;
             if (version === sessionVersion && (session === null || session === void 0 ? void 0 : session.username) === owner) {
@@ -5705,7 +5706,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         _result18,
         _root$querySelector72,
         _args49 = arguments,
-        _t57;
+        _t58;
       return _regenerator().w(function (_context49) {
         while (1) switch (_context49.p = _context49.n) {
           case 0:
@@ -5791,8 +5792,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 8:
             _context49.p = 8;
-            _t57 = _context49.v;
-            if (version === sessionVersion && deliveryEditor === draft) draft.error = _t57.message;
+            _t58 = _context49.v;
+            if (version === sessionVersion && deliveryEditor === draft) draft.error = _t58.message;
           case 9:
             _context49.p = 9;
             if (version === sessionVersion) {
@@ -5941,7 +5942,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function _chooseOrderFiles() {
     _chooseOrderFiles = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee49(event) {
-      var owner, version, _selectedOrderFiles, added, errorNode, _errorNode, _t58;
+      var owner, version, _selectedOrderFiles, added, errorNode, _errorNode, _t59;
       return _regenerator().w(function (_context50) {
         while (1) switch (_context50.p = _context50.n) {
           case 0:
@@ -5991,9 +5992,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 5:
             _context50.p = 5;
-            _t58 = _context50.v;
+            _t59 = _context50.v;
             _errorNode = root.querySelector('[data-file-error]');
-            if ((session === null || session === void 0 ? void 0 : session.username) === owner && _errorNode) _errorNode.textContent = _t58.message;
+            if ((session === null || session === void 0 ? void 0 : session.username) === owner && _errorNode) _errorNode.textContent = _t59.message;
           case 6:
             _context50.p = 6;
             busy = false;
@@ -6021,7 +6022,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   function _queueExistingOrderFiles() {
     _queueExistingOrderFiles = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee50(event) {
       var _session$taskAccess6;
-      var order, files, pdfOnly, owner, packet, _t59;
+      var order, files, pdfOnly, owner, packet, _t60;
       return _regenerator().w(function (_context51) {
         while (1) switch (_context51.p = _context51.n) {
           case 0:
@@ -6103,11 +6104,11 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 9:
             _context51.p = 9;
-            _t59 = _context51.v;
+            _t60 = _context51.v;
             if (packet) outbox.queue = outbox.queue.filter(function (item) {
               return item !== packet;
             });
-            message = _t59.message;
+            message = _t60.message;
           case 10:
             _context51.p = 10;
             busy = false;
@@ -6127,7 +6128,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function _downloadOrderFile() {
     _downloadOrderFile = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee51(button) {
-      var response, _result19, url, link, _t60;
+      var response, _result19, url, link, _t61;
       return _regenerator().w(function (_context52) {
         while (1) switch (_context52.p = _context52.n) {
           case 0:
@@ -6164,8 +6165,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 5:
             _context52.p = 5;
-            _t60 = _context52.v;
-            message = _t60.message;
+            _t61 = _context52.v;
+            message = _t61.message;
             render();
           case 6:
             _context52.p = 6;
@@ -6447,7 +6448,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function _changeLeadSettings() {
     _changeLeadSettings = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee52(event) {
-      var owner, version, draft, response, _result20, _t61;
+      var owner, version, draft, response, _result20, _t62;
       return _regenerator().w(function (_context53) {
         while (1) switch (_context53.p = _context53.n) {
           case 0:
@@ -6511,8 +6512,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 7:
             _context53.p = 7;
-            _t61 = _context53.v;
-            if (version === sessionVersion) leadSettingsNotice = _t61.message;
+            _t62 = _context53.v;
+            if (version === sessionVersion) leadSettingsNotice = _t62.message;
           case 8:
             _context53.p = 8;
             if (version === sessionVersion) {
@@ -6622,7 +6623,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function _login() {
     _login = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee55(event) {
-      var form, remember, response, _result21, _t62;
+      var form, remember, response, _result21, _t63;
       return _regenerator().w(function (_context56) {
         while (1) switch (_context56.p = _context56.n) {
           case 0:
@@ -6699,8 +6700,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 10:
             _context56.p = 10;
-            _t62 = _context56.v;
-            message = _t62.message || 'Could not reach the server — check your connection.';
+            _t63 = _context56.v;
+            message = _t63.message || 'Could not reach the server — check your connection.';
           case 11:
             _context56.p = 11;
             busy = false;
@@ -6719,7 +6720,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function _register() {
     _register = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee56(event) {
-      var form, response, _result22, _t63;
+      var form, response, _result22, _t64;
       return _regenerator().w(function (_context57) {
         while (1) switch (_context57.p = _context57.n) {
           case 0:
@@ -6792,8 +6793,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 8:
             _context57.p = 8;
-            _t63 = _context57.v;
-            message = _t63.message || 'Could not reach the server.';
+            _t64 = _context57.v;
+            message = _t64.message || 'Could not reach the server.';
           case 9:
             _context57.p = 9;
             busy = false;
@@ -6816,7 +6817,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function _refresh() {
     _refresh = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee60() {
-      var version, sessionResponse, current, requests, _t66;
+      var version, sessionResponse, current, requests, _t67;
       return _regenerator().w(function (_context61) {
         while (1) switch (_context61.p = _context61.n) {
           case 0:
@@ -6869,7 +6870,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
               };
             }()), api('/support').then(/*#__PURE__*/function () {
               var _ref46 = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee58(response) {
-                var _t64;
+                var _t65;
                 return _regenerator().w(function (_context59) {
                   while (1) switch (_context59.n) {
                     case 0:
@@ -6880,14 +6881,14 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
                       _context59.n = 1;
                       return response.json();
                     case 1:
-                      _t64 = _context59.v.tickets;
-                      if (_t64) {
+                      _t65 = _context59.v.tickets;
+                      if (_t65) {
                         _context59.n = 2;
                         break;
                       }
-                      _t64 = [];
+                      _t65 = [];
                     case 2:
-                      supportTickets = _t64;
+                      supportTickets = _t65;
                     case 3:
                       return _context59.a(2);
                   }
@@ -6898,7 +6899,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
               };
             }()), can('site.orders.view') ? loadSiteOrders() : Promise.resolve(), can('site.cnc.view') ? api('/site/cnc').then(/*#__PURE__*/function () {
               var _ref47 = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee59(response) {
-                var _t65;
+                var _t66;
                 return _regenerator().w(function (_context60) {
                   while (1) switch (_context60.n) {
                     case 0:
@@ -6909,14 +6910,14 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
                       _context60.n = 1;
                       return response.json();
                     case 1:
-                      _t65 = _context60.v.cncPanels;
-                      if (_t65) {
+                      _t66 = _context60.v.cncPanels;
+                      if (_t66) {
                         _context60.n = 2;
                         break;
                       }
-                      _t65 = [];
+                      _t66 = [];
                     case 2:
-                      cncPanels = _t65;
+                      cncPanels = _t66;
                     case 3:
                       return _context60.a(2);
                   }
@@ -6932,7 +6933,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             return _context61.a(2, true);
           case 7:
             _context61.p = 7;
-            _t66 = _context61.v;
+            _t67 = _context61.v;
             if (version === sessionVersion) message = 'Showing saved information. Connect to refresh.';
             return _context61.a(2, false);
         }
@@ -6972,7 +6973,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         top,
         left,
         _args62 = arguments,
-        _t67;
+        _t68;
       return _regenerator().w(function (_context62) {
         while (1) switch (_context62.p = _context62.n) {
           case 0:
@@ -7049,12 +7050,12 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             return _context62.a(2, true);
           case 7:
             _context62.p = 7;
-            _t67 = _context62.v;
+            _t68 = _context62.v;
             if (background) {
               _context62.n = 8;
               break;
             }
-            throw _t67;
+            throw _t68;
           case 8:
             return _context62.a(2, false);
           case 9:
@@ -7162,7 +7163,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   function _updateSubmissionDelivery() {
     _updateSubmissionDelivery = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee62(key) {
       var _packet$error4;
-      var packet, input, desired, version, owner, response, _result24, error, previousDate, previousError, _t68, _t69;
+      var packet, input, desired, version, owner, response, _result24, error, previousDate, previousError, _t69, _t70;
       return _regenerator().w(function (_context63) {
         while (1) switch (_context63.p = _context63.n) {
           case 0:
@@ -7221,21 +7222,21 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 10:
             _context63.p = 10;
-            _t68 = _context63.v;
+            _t69 = _context63.v;
             packet.order.requestedDeliveryDate = previousDate;
             packet.error = previousError;
-            throw _t68;
+            throw _t69;
           case 11:
             message = 'Requested delivery date updated. Submit this order to retry; its items and files are retained.';
             _context63.n = 13;
             break;
           case 12:
             _context63.p = 12;
-            _t69 = _context63.v;
+            _t70 = _context63.v;
             if (version === sessionVersion) {
               packet.error = _objectSpread(_objectSpread({}, packet.error), {}, {
                 code: 'ORDER_LEAD_TIME',
-                message: _t69.message
+                message: _t70.message
               });
             }
           case 13:
@@ -7289,7 +7290,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   function _reattachSubmissionFile() {
     _reattachSubmissionFile = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee63(event) {
       var _packet$attachments, _input$files;
-      var input, packet, index, file, owner, version, previous, replacement, key, stored, saved, existing, _iterator1, _step1, item, previousError, _t70, _t71;
+      var input, packet, index, file, owner, version, previous, replacement, key, stored, saved, existing, _iterator1, _step1, item, previousError, _t71, _t72, _t73;
       return _regenerator().w(function (_context64) {
         while (1) switch (_context64.p = _context64.n) {
           case 0:
@@ -7338,10 +7339,11 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             }
             existing.delete(previous.id);
             validateOrderFiles([replacement], _toConsumableArray(existing.values()));
+            _t71 = replacement;
             _context64.n = 4;
             return submissionFileHash(file);
           case 4:
-            replacement.sha256 = _context64.v;
+            _t71.sha256 = _context64.v;
             if (!(version !== sessionVersion || (session === null || session === void 0 ? void 0 : session.username) !== owner)) {
               _context64.n = 5;
               break;
@@ -7371,10 +7373,10 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 9:
             _context64.p = 9;
-            _t70 = _context64.v;
+            _t72 = _context64.v;
             packet.attachments[index] = previous;
             packet.error = previousError;
-            throw _t70;
+            throw _t72;
           case 10:
             _context64.n = 11;
             return attachmentDb('delete', [{
@@ -7385,11 +7387,11 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 12:
             _context64.p = 12;
-            _t71 = _context64.v;
+            _t73 = _context64.v;
             if (version === sessionVersion && (session === null || session === void 0 ? void 0 : session.username) === owner) fileRecovery = {
               packetId: key,
               fileId: previous.id,
-              error: _t71.message
+              error: _t73.message
             };
           case 13:
             _context64.p = 13;
@@ -7421,7 +7423,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   function _omitSubmissionFile() {
     _omitSubmissionFile = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee64(packetId, fileId) {
       var _packet$emailAttachme, _packet$error5;
-      var packet, file, previousFiles, previousError, previousOmitted, previousOmittedIds, _t72;
+      var packet, file, previousFiles, previousError, previousOmitted, previousOmittedIds, _t74;
       return _regenerator().w(function (_context65) {
         while (1) switch (_context65.p = _context65.n) {
           case 0:
@@ -7459,12 +7461,12 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 4:
             _context65.p = 4;
-            _t72 = _context65.v;
+            _t74 = _context65.v;
             packet.attachments = previousFiles;
             packet.error = previousError;
             packet.omittedFiles = previousOmitted;
             packet.omittedEmailAttachmentIds = previousOmittedIds;
-            fileRecovery.error = _t72.message;
+            fileRecovery.error = _t74.message;
             updateSubmissionUI();
             return _context65.a(2);
           case 5:
@@ -7487,7 +7489,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   function _reconcileSubmissionFiles() {
     _reconcileSubmissionFiles = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee65(packet, current, persist) {
       var _result$order;
-      var response, result, _iterator10, _step10, _loop6, _t73;
+      var response, result, _iterator10, _step10, _loop6, _t75;
       return _regenerator().w(function (_context67) {
         while (1) switch (_context67.p = _context67.n) {
           case 0:
@@ -7565,8 +7567,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 10:
             _context67.p = 10;
-            _t73 = _context67.v;
-            _iterator10.e(_t73);
+            _t75 = _context67.v;
+            _iterator10.e(_t75);
           case 11:
             _context67.p = 11;
             _iterator10.f();
@@ -7585,7 +7587,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function _submitOrderWithRecovery() {
     _submitOrderWithRecovery = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee66(packet) {
-      var payload, failure, _result25$order, response, _result25, _status$result, _response, status, _t74, _t75;
+      var payload, failure, _result25$order, response, _result25, _status$result, _response, status, _t76, _t77;
       return _regenerator().w(function (_context68) {
         while (1) switch (_context68.p = _context68.n) {
           case 0:
@@ -7629,14 +7631,14 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 6:
             _context68.p = 6;
-            _t74 = _context68.v;
-            if (!_t74.definitive) {
+            _t76 = _context68.v;
+            if (!_t76.definitive) {
               _context68.n = 7;
               break;
             }
-            throw _t74;
+            throw _t76;
           case 7:
-            failure = _t74;
+            failure = _t76;
           case 8:
             _context68.p = 8;
             _context68.n = 9;
@@ -7665,7 +7667,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 12:
             _context68.p = 12;
-            _t75 = _context68.v;
+            _t77 = _context68.v;
           case 13:
             throw failure;
           case 14:
@@ -7680,7 +7682,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function _flush() {
     _flush = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee67(packetId, fileId) {
-      var owner, version, queue, retainedDraft, completed, urgentCompleted, lastError, current, persist, _iterator11, _step11, _loop7, _ret, _t81, _t82;
+      var owner, version, queue, retainedDraft, completed, urgentCompleted, lastError, current, persist, _iterator11, _step11, _loop7, _ret, _t84, _t85;
       return _regenerator().w(function (_context70) {
         while (1) switch (_context70.p = _context70.n) {
           case 0:
@@ -7716,7 +7718,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             _iterator11 = _createForOfIteratorHelper(queue);
             _context70.p = 4;
             _loop7 = /*#__PURE__*/_regenerator().m(function _loop7() {
-              var packet, step, activeFile, _result26$order, _result26, _iterator12, _step12, _result28$attachment, metadata, _file, error, data, _response2, _result28, response, _result27, index, _t76, _t77, _t78, _t79, _t80;
+              var packet, step, activeFile, _result26$order, _result26, _iterator12, _step12, _result28$attachment, metadata, _file, error, data, _response2, _result28, response, _result27, index, _t78, _t79, _t80, _t81, _t82, _t83;
               return _regenerator().w(function (_context69) {
                 while (1) switch (_context69.p = _context69.n) {
                   case 0:
@@ -7805,10 +7807,11 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
                     error.missing = true;
                     throw error;
                   case 11:
+                    _t78 = metadata;
                     _context69.n = 12;
                     return submissionFileHash(_file);
                   case 12:
-                    metadata.sha256 = _context69.v;
+                    _t78.sha256 = _context69.v;
                     current();
                     persist();
                     _context69.n = 13;
@@ -7859,8 +7862,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
                     break;
                   case 20:
                     _context69.p = 20;
-                    _t76 = _context69.v;
-                    _iterator12.e(_t76);
+                    _t79 = _context69.v;
+                    _iterator12.e(_t79);
                   case 21:
                     _context69.p = 21;
                     _iterator12.f();
@@ -7930,9 +7933,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
                     break;
                   case 30:
                     _context69.p = 30;
-                    _t77 = _context69.v;
+                    _t80 = _context69.v;
                     current();
-                    if (!/not found/i.test(_t77.message)) retainedDraft = true;
+                    if (!/not found/i.test(_t80.message)) retainedDraft = true;
                   case 31:
                     current();
                   case 32:
@@ -7947,9 +7950,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
                     break;
                   case 34:
                     _context69.p = 34;
-                    _t78 = _context69.v;
+                    _t81 = _context69.v;
                     outbox.queue.splice(index, 0, packet);
-                    throw _t78;
+                    throw _t81;
                   case 35:
                     if (view === 'order' && selectedOrderId === packet.localId) {
                       selectedOrderId = packet.orderId;
@@ -7968,14 +7971,14 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
                     break;
                   case 37:
                     _context69.p = 37;
-                    _t79 = _context69.v;
+                    _t82 = _context69.v;
                     current();
                     packet.error = {
-                      step: _t79.step || step,
-                      fileId: _t79.fileId || activeFile,
-                      missing: _t79.missing === true,
-                      code: _t79.code || '',
-                      message: _t79.message || 'Request and files remain saved on this device.'
+                      step: _t82.step || step,
+                      fileId: _t82.fileId || activeFile,
+                      missing: _t82.missing === true,
+                      code: _t82.code || '',
+                      message: _t82.message || 'Request and files remain saved on this device.'
                     };
                     lastError = packet.error.message;
                     _context69.p = 38;
@@ -7984,10 +7987,10 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
                     break;
                   case 39:
                     _context69.p = 39;
-                    _t80 = _context69.v;
+                    _t83 = _context69.v;
                     return _context69.a(2, 1);
                   case 40:
-                    if (!(_t79.step === 'storage')) {
+                    if (!(_t82.step === 'storage')) {
                       _context69.n = 41;
                       break;
                     }
@@ -8032,8 +8035,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 10:
             _context70.p = 10;
-            _t81 = _context70.v;
-            _iterator11.e(_t81);
+            _t84 = _context70.v;
+            _iterator11.e(_t84);
           case 11:
             _context70.p = 11;
             _iterator11.f();
@@ -8055,8 +8058,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 15:
             _context70.p = 15;
-            _t82 = _context70.v;
-            if (version === sessionVersion) message = _t82.message;
+            _t85 = _context70.v;
+            if (version === sessionVersion) message = _t85.message;
           case 16:
             _context70.p = 16;
             if (version === sessionVersion) {
@@ -8335,7 +8338,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function _saveOrderType() {
     _saveOrderType = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee68(event) {
-      var name, button, response, _result29, _t83;
+      var name, button, response, _result29, _t86;
       return _regenerator().w(function (_context71) {
         while (1) switch (_context71.p = _context71.n) {
           case 0:
@@ -8385,8 +8388,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 6:
             _context71.p = 6;
-            _t83 = _context71.v;
-            message = _t83.message;
+            _t86 = _context71.v;
+            message = _t86.message;
           case 7:
             _context71.p = 7;
             busy = false;
@@ -8573,7 +8576,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function _submitOrder() {
     _submitOrder = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee69(event) {
-      var form, orderType, orderTypeOther, _root$querySelector73, _root$querySelector74, _root$querySelector75, selected, items, order, owner, packet, _t84;
+      var form, orderType, orderTypeOther, _root$querySelector73, _root$querySelector74, _root$querySelector75, selected, items, order, owner, packet, _t87;
       return _regenerator().w(function (_context72) {
         while (1) switch (_context72.p = _context72.n) {
           case 0:
@@ -8720,11 +8723,11 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 13:
             _context72.p = 13;
-            _t84 = _context72.v;
+            _t87 = _context72.v;
             if (packet) outbox.queue = outbox.queue.filter(function (item) {
               return item !== packet;
             });
-            root.querySelector('[data-file-error]').textContent = _t84.message;
+            root.querySelector('[data-file-error]').textContent = _t87.message;
             return _context72.a(2);
           case 14:
             _context72.p = 14;
@@ -8747,7 +8750,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function _downloadOrder() {
     _downloadOrder = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee71(button) {
-      var format, id, original, preview, ticket, _yield$Promise$all, _yield$Promise$all2, previewToken, downloadToken, base, link, fileToken, _t85;
+      var format, id, original, preview, ticket, _yield$Promise$all, _yield$Promise$all2, previewToken, downloadToken, base, link, fileToken, _t88;
       return _regenerator().w(function (_context74) {
         while (1) switch (_context74.p = _context74.n) {
           case 0:
@@ -8824,9 +8827,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 6:
             _context74.p = 6;
-            _t85 = _context74.v;
+            _t88 = _context74.v;
             if (preview && !preview.closed) preview.close();
-            message = _t85.message;
+            message = _t88.message;
             render();
           case 7:
             _context74.p = 7;
@@ -8923,7 +8926,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function _saveProfile() {
     _saveProfile = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee72(event) {
-      var owner, version, current, form, payload, existingDraft, response, _result30, _t86;
+      var owner, version, current, form, payload, existingDraft, response, _result30, _t89, _t90;
       return _regenerator().w(function (_context75) {
         while (1) switch (_context75.p = _context75.n) {
           case 0:
@@ -8959,10 +8962,11 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
               _context75.n = 4;
               break;
             }
+            _t89 = payload;
             _context75.n = 3;
             return cropProfilePhoto(selectedProfilePhoto, profileAdjustment);
           case 3:
-            payload.profilePhoto = _context75.v;
+            _t89.profilePhoto = _context75.v;
           case 4:
             if (current()) {
               _context75.n = 5;
@@ -9009,8 +9013,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 10:
             _context75.p = 10;
-            _t86 = _context75.v;
-            if (current()) message = _t86.message || 'Could not reach the server.';
+            _t90 = _context75.v;
+            if (current()) message = _t90.message || 'Could not reach the server.';
           case 11:
             _context75.p = 11;
             if (current()) {
@@ -9176,7 +9180,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function _removeProfilePhoto() {
     _removeProfilePhoto = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee73() {
-      var response, _result31, _t87;
+      var response, _result31, _t91;
       return _regenerator().w(function (_context76) {
         while (1) switch (_context76.p = _context76.n) {
           case 0:
@@ -9219,8 +9223,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 6:
             _context76.p = 6;
-            _t87 = _context76.v;
-            message = _t87.message || 'Could not reach the server.';
+            _t91 = _context76.v;
+            message = _t91.message || 'Could not reach the server.';
           case 7:
             _context76.p = 7;
             busy = false;
@@ -9238,7 +9242,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function _submitSupport() {
     _submitSupport = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee74(event) {
-      var form, response, _result32, _t88;
+      var form, response, _result32, _t92;
       return _regenerator().w(function (_context77) {
         while (1) switch (_context77.p = _context77.n) {
           case 0:
@@ -9281,8 +9285,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 5:
             _context77.p = 5;
-            _t88 = _context77.v;
-            message = _t88.message || 'Ticket could not be submitted.';
+            _t92 = _context77.v;
+            message = _t92.message || 'Ticket could not be submitted.';
           case 6:
             _context77.p = 6;
             busy = false;
@@ -9300,7 +9304,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function _replySupport() {
     _replySupport = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee75(event) {
-      var form, response, _result33, _t89;
+      var form, response, _result33, _t93;
       return _regenerator().w(function (_context78) {
         while (1) switch (_context78.p = _context78.n) {
           case 0:
@@ -9339,8 +9343,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 5:
             _context78.p = 5;
-            _t89 = _context78.v;
-            message = _t89.message || 'Reply could not be sent.';
+            _t93 = _context78.v;
+            message = _t93.message || 'Reply could not be sent.';
           case 6:
             _context78.p = 6;
             busy = false;
@@ -9358,7 +9362,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function _updateSupportStatus() {
     _updateSupportStatus = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee76(status) {
-      var response, _result34, _t90;
+      var response, _result34, _t94;
       return _regenerator().w(function (_context79) {
         while (1) switch (_context79.p = _context79.n) {
           case 0:
@@ -9392,8 +9396,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 5:
             _context79.p = 5;
-            _t90 = _context79.v;
-            message = _t90.message || 'Status could not be updated.';
+            _t94 = _context79.v;
+            message = _t94.message || 'Status could not be updated.';
           case 6:
             _context79.p = 6;
             busy = false;
@@ -9411,7 +9415,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function _logout() {
     _logout = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee77() {
-      var token, response, _t91;
+      var token, response, _t95;
       return _regenerator().w(function (_context80) {
         while (1) switch (_context80.p = _context80.n) {
           case 0:
@@ -9449,7 +9453,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 4:
             _context80.p = 4;
-            _t91 = _context80.v;
+            _t95 = _context80.v;
             message = 'Signed out on this device. Server sign-out could not be confirmed; the session may remain valid until it expires.';
           case 5:
             _context80.p = 5;
@@ -9985,7 +9989,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function _downloadProductionTracker() {
     _downloadProductionTracker = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee78(button) {
-      var version, original, response, _result35, link, _t92;
+      var version, original, response, _result35, link, _t96;
       return _regenerator().w(function (_context81) {
         while (1) switch (_context81.p = _context81.n) {
           case 0:
@@ -10037,9 +10041,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 8:
             _context81.p = 8;
-            _t92 = _context81.v;
+            _t96 = _context81.v;
             if (version === sessionVersion) {
-              message = _t92.message || 'Could not reach the server. Connect and try again.';
+              message = _t96.message || 'Could not reach the server. Connect and try again.';
               render();
             }
           case 9:
@@ -10412,7 +10416,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         workspace,
         previous,
         _args85 = arguments,
-        _t93;
+        _t97;
       return _regenerator().w(function (_context85) {
         while (1) switch (_context85.p = _context85.n) {
           case 0:
@@ -10516,9 +10520,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             break;
           case 5:
             _context85.p = 5;
-            _t93 = _context85.v;
-            if (request === workspaceRequest) editorUnavailable(_t93.message);
-            throw _t93;
+            _t97 = _context85.v;
+            if (request === workspaceRequest) editorUnavailable(_t97.message);
+            throw _t97;
           case 6:
             if (!(request !== workspaceRequest || (session === null || session === void 0 ? void 0 : session.username) !== owner || version !== sessionVersion)) {
               _context85.n = 8;
