@@ -14703,6 +14703,7 @@ ${xrefStart}
             email:sendReportNow,
             recipients:emailConfig.recipients || [],
             loadQa:loadQaReports,
+            loadQaInspection,
             downloadQaOverview,
             QaReport,
             loadProductionOptions,
@@ -17789,10 +17790,16 @@ function compareCncOrders(a, b) {
     return result.projects||[];
   }
   async function loadQaReports() {
-    const response = await PanelStock.apiFetch(BAKED_WORKER_URL+"/qa");
+    const response = await PanelStock.apiFetch(BAKED_WORKER_URL+"/qa/queue");
     const result = await response.json().catch(()=>({}));
-    if(!response.ok)throw new Error(result.error || "QA reports could not be loaded.");
+    if(!response.ok||!Array.isArray(result.items))throw new Error(result.error || "QA reports could not be loaded.");
     return result;
+  }
+  async function loadQaInspection(id) {
+    const response = await PanelStock.apiFetch(BAKED_WORKER_URL+"/qa/items/"+encodeURIComponent(id));
+    const result = await response.json().catch(()=>({}));
+    if(!response.ok||result.item?.id!==id)throw new Error(result.error||"The inspection could not be loaded.");
+    return result.item;
   }
   function QaReport({report,onBack}) {
     return import_react.createElement(QaCenter,{username:PanelStock.username,isAdmin:true,canManage:true,initialReport:report,onReportBack:onBack});

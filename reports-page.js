@@ -94,7 +94,7 @@
           h("span",null,value?periodLabel(value,period):"Any "+{daily:"date",weekly:"week",monthly:"month"}[period]),h("span",{"aria-hidden":true,className:"text-cyan-800"},"▦")),
         open&&h(PeriodDialog,{label,value,period,close,commit:next=>{onChange(next);close();}}));
     }
-    return function ReportsPage({renderStockExport, renderActivityReport, catalogue, renderMaterialCatalogue, damage, dateRanges, email, recipients, loadQa, downloadQaOverview, QaReport, ActiveOrdersReportButton, loadOrders, loadProductionOptions, download}) {
+    return function ReportsPage({renderStockExport, renderActivityReport, catalogue, renderMaterialCatalogue, damage, dateRanges, email, recipients, loadQa, loadQaInspection, downloadQaOverview, QaReport, ActiveOrdersReportButton, loadOrders, loadProductionOptions, download}) {
       const [selection, setSelection] = useState("");
       const [format, setFormat] = useState("pdf");
       const [range, setRange] = useState("all");
@@ -146,14 +146,26 @@
       }, [selection, loadQa]);
       const kindItems = (qa?.items || []).filter(item => (item.gateOrderId ? "gate" : item.kind) === qaKind);
       const values = entries => [...new Set(entries.filter(Boolean))].sort((a,b)=>a.localeCompare(b,"en-AU",{numeric:true}));
-      const orderSources = qaKind === "gate" ? qa?.gateOrders || [] : kindItems;
+      const gateOrders = new Map();
+      for(const item of kindItems){
+        if(!item.gateOrderId)continue;
+        const details=item.gateOrder;
+        gateOrders.set(item.gateOrderId,{orderId:item.gateOrderId,project:details?.project||item.project,orderNumber:details?.orderNumber||item.orderNumber,villa:details?.villa||item.villa});
+      }
+      for(const order of qa?.gateOrders||[]){
+        const id=order.orderId||order.id;
+        if(!id)continue;
+        const fallback=gateOrders.get(id);
+        gateOrders.set(id,{orderId:id,project:order.project||fallback?.project,orderNumber:order.orderNumber||fallback?.orderNumber,villa:order.villa||fallback?.villa});
+      }
+      const orderSources = qaKind === "gate" ? [...gateOrders.values()] : kindItems;
       const projects = values(orderSources.map(item=>item.project));
       const projectOrders = orderSources.filter(item=>item.project===qaProject&&item.orderNumber);
       const orderChoices = qaKind === "gate"
         ? projectOrders.map(item=>[item.orderId, item.orderNumber+(item.villa?" · "+item.villa:"")])
         : values(projectOrders.map(item=>item.orderNumber)).map(value=>[value,value]);
-      const inspectedItems = kindItems.filter(item=>item.latest&&item.project===qaProject&&
-        (qaKind==="gate"?item.gateOrderId===qaOrder:item.orderNumber===qaOrder));
+      const inspectedItems = kindItems.filter(item=>(item.latest||item.history?.length)&&
+        (qaKind==="gate"?item.gateOrderId===qaOrder:item.project===qaProject&&item.orderNumber===qaOrder));
       const selectedQaItem = inspectedItems.find(item => item.id === qaItem);
       const changeQa = (setter,value,resetOrder=false) => {
         setter(value);
@@ -182,7 +194,7 @@
         {id: "materials", label: "Material Catalogue"},
         {id: "m2", label: "Production m²", run: () => download(`m2-${period}-${product}`, {from, to, project:productionProject, order:productionOrder, format:"pdf"})},
         ...(ActiveOrdersReportButton ? [{id: "active-orders", label: "Active Site Orders PDF"}] : []),
-        {id: "qa", label: "QA inspection history", run: () => setQaReport(selectedQaItem)},
+        {id: "qa", label: "QA inspection history"},
         {id: "email", label: "Stock and CNC email report", run: email}
       ];
       const report = reports.find(item => item.id === selection);
@@ -201,13 +213,13 @@
       async function run(event) {
         event.preventDefault();
         if (!canRun || isActiveOrders || isActivity || isMaterials || selection === "stock") return;
-        if (isQa) {
-          report.run();
-          return;
-        }
         setBusy(true);
         setStatus(null);
         try {
+          if(isQa){
+            setQaReport(await loadQaInspection(selectedQaItem.id));
+            return;
+          }
           const result = await (report.formats ? report.formats[format]() : report.run ? report.run() : download(report.id));
           setStatus(result || {ok:true, message:"Report ready. Check your downloads."});
         } catch (error) {
@@ -250,12 +262,12 @@
             field("Inspection type",{value:qaKind,onChange:event=>{setQaProject("");changeQa(setQaKind,event.target.value,true);}},
               [["panel","Panels"],["gate","Gates"],["metalwork","Other metalwork"]].map(([value,label])=>h("option",{key:value,value},label))),
             field("Project",{value:qaProject,onChange:event=>changeQa(setQaProject,event.target.value,true)},
-              [h("option",{key:"",value:""},"Choose a project"),...projects.map(value=>h("option",{key:value,value},value))]),
+              [h("option",{key:"",value:""},projects.length?"Choose a project":"No projects available"),...projects.map(value=>h("option",{key:value,value},value))]),
             qaProject&&field("Order number",{value:qaOrder,onChange:event=>changeQa(setQaOrder,event.target.value)},
               [h("option",{key:"",value:""},"Choose an order"),...orderChoices.map(([value,label])=>h("option",{key:value,value},label))]),
             qaOrder&&field(qaKind==="gate"?"Villa / gate item":qaKind==="panel"?"Panel ID":"Item",{value:qaItem,onChange:event=>setQaItem(event.target.value)},
               [h("option",{key:"",value:""},inspectedItems.length?"Choose an inspected item":"No inspected items"),...inspectedItems.map(item=>h("option",{key:item.id,value:item.id},
-                [item.gateOrder?.villa,item.reference,item.sheetNumber&&"Sheet "+item.sheetNumber].filter(Boolean).join(" · ")))]),
+                [item.gateOrder?.villa||gateOrders.get(item.gateOrderId)?.villa,item.reference,item.sheetNumber&&"Sheet "+item.sheetNumber].filter(Boolean).join(" · ")))]),
             qaOrder&&qaKind!=="metalwork"&&h("button",{type:"button",disabled:busy,onClick:runQaOverview,className:"justify-self-start rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-cyan-800 disabled:opacity-50"},"Download order QA overview PDF"))
             : !status&&h("p",{role:"status",className:"text-sm text-slate-600"},"Loading inspected items…")),
           isEmail && h("p", {className:"text-sm text-slate-600"}, recipients.length
