@@ -57,32 +57,41 @@ function sample(){return[
 ];}
 const openButtons=f=>f.nodes().filter(n=>n.type==='button'&&n.props['aria-expanded']===true);
 
-test('Collapse all closes nested projects, orders and sheets and remains usable by non-admins',()=>{
- const panels=sample(),before=JSON.stringify(panels),f=fixture({panels});
- assert.equal(f.button('Collapse all').props.type,'button');
- f.click('Alpha Project',{prefix:true});f.click('Order 25',{prefix:true});f.click('Sheet 1',{prefix:true});assert.ok(f.nodes().some(n=>n.type==='panel-rows'));
- f.click('Beta Project',{prefix:true});const beta=f.nodes().filter(n=>n.type==='button'&&f.words(n).startsWith('Order 25')).at(-1);beta.props.onClick();f.settle();f.click('Sheet 3',{prefix:true});
- f.click('Collapse all');assert.equal(openButtons(f).length,0);assert.equal(f.nodes().some(n=>n.type==='panel-rows'),false);
+function inOrder(f,order,label){
+ const section=f.nodes().find(n=>n.type==='section'&&f.nodes(Array.isArray(n.props.children)?n.props.children[0]:n.props.children).some(b=>b.type==='button'&&f.words(b).trim().startsWith('Order '+order+' ')));
+ assert.ok(section,'order section '+order);const button=f.nodes(section).find(n=>n.type==='button'&&f.words(n).trim()===label);assert.ok(button,label+' in order '+order);return button;
+}
+
+test('the single Open all control is at the top right and available to every tracker user',()=>{
+ for(const isAdmin of [false,true]){
+  const f=fixture({isAdmin}),button=f.button('Open all');assert.equal(button.props.type,'button');assert.equal(f.nodes().filter(n=>n.type==='button'&&f.words(n).trim()==='Open all').length,1);assert.equal(openButtons(f).length,0);
+  const header=mobile?f.nodes().find(n=>n.type==='div'&&String(n.props.className||'').includes('justify-end')&&f.nodes(n).some(b=>b.type==='button'&&f.words(b).trim()==='Open all')):f.nodes().find(n=>n.type==='stub-PageHeading');
+  assert.ok(header,'header action area');const controls=f.nodes().find(n=>n.props.role==='group'&&n.props['aria-label']==='CNC tracker view controls');assert.ok(controls,'labelled tracker view controls');assert.ok(f.nodes(header).includes(controls),'view controls are in the header');const buttons=f.nodes(header).filter(n=>n.type==='button');assert.equal(f.words(buttons.at(-1)).trim(),'Open all','bulk control is the rightmost header action');assert.equal(buttons.some(n=>f.words(n).includes('Schedule panel')),isAdmin);assert.deepEqual(f.calls,[]);
+ }
+});
+
+test('Open all expands projects, orders and sheets, then Collapse all closes them repeatedly',()=>{
+ const panels=sample(),before=JSON.stringify(panels),f=fixture({panels});f.click('Open all');assert.equal(f.nodes().filter(n=>n.type==='panel-rows').length,3);assert.equal(openButtons(f).length,8);assert.ok(f.button('Collapse all'));
+ f.click('Collapse all');assert.equal(openButtons(f).length,0);assert.equal(f.nodes().some(n=>n.type==='panel-rows'),false);assert.ok(f.button('Open all'));
  f.click('Alpha Project',{prefix:true});assert.equal(f.button('Order 25',{prefix:true}).props['aria-expanded'],false);f.click('Order 25',{prefix:true});assert.equal(f.button('Sheet 1',{prefix:true}).props['aria-expanded'],false);f.click('Sheet 1',{prefix:true});
- f.click('Collapse all');assert.equal(openButtons(f).length,0);assert.equal(JSON.stringify(panels),before);assert.deepEqual(f.calls,[]);
+ assert.ok(f.button('Open all'),'individual changes leave the next bulk action unchanged');f.click('Open all');assert.equal(f.nodes().filter(n=>n.type==='panel-rows').length,3);f.click('Collapse all');assert.equal(openButtons(f).length,0);assert.equal(JSON.stringify(panels),before);assert.deepEqual(f.calls,[]);
 });
 
-test('Collapse all overrides search expansion, preserves search and closes groups outside its current filter',()=>{
- const f=fixture();f.click('Beta Project',{prefix:true});f.click('Order 25',{prefix:true});
- f.search('ALPHA');assert.ok(openButtons(f).length>=2);const searchBefore=f.nodes().find(n=>n.type==='input'&&String(n.props.placeholder||'').startsWith('Search order')).props.value;
- f.click('Collapse all');assert.equal(openButtons(f).length,0);assert.equal(f.nodes().find(n=>n.type==='input'&&String(n.props.placeholder||'').startsWith('Search order')).props.value,searchBefore);
- f.search('BETA');assert.equal(f.button('Beta Project',{prefix:true}).props['aria-expanded'],false);f.click('Beta Project',{prefix:true});assert.equal(f.button('Order 25',{prefix:true}).props['aria-expanded'],false);f.click('Order 25',{prefix:true});assert.equal(f.button('Sheet 3',{prefix:true}).props['aria-expanded'],false);
- f.click('Collapse all');assert.equal(openButtons(f).length,0);
+test('bulk toggling preserves search, individual controls and groups outside the current filter',()=>{
+ const f=fixture();f.click('Beta Project',{prefix:true});f.click('Order 25',{prefix:true});f.search('ALPHA');assert.ok(openButtons(f).length>=2);f.click('Open all');assert.equal(f.nodes().filter(n=>n.type==='panel-rows').length,2);f.click('Collapse all');assert.equal(openButtons(f).length,0);
+ assert.equal(f.nodes().find(n=>n.type==='input'&&String(n.props.placeholder||'').startsWith('Search order')).props.value,'ALPHA');
+ f.search('BETA');assert.equal(f.button('Beta Project',{prefix:true}).props['aria-expanded'],false);f.click('Beta Project',{prefix:true});assert.equal(f.button('Order 25',{prefix:true}).props['aria-expanded'],false);f.click('Order 25',{prefix:true});assert.equal(f.button('Sheet 3',{prefix:true}).props['aria-expanded'],false);f.click('Sheet 3',{prefix:true});assert.ok(f.button('Open all'));f.click('Open all');assert.equal(f.nodes().filter(n=>n.type==='panel-rows').length,1);f.click('Collapse all');assert.equal(openButtons(f).length,0);assert.deepEqual(f.calls,[]);
 });
 
-test('collapsing preserves the order display choice and closes desktop action popovers',()=>{
- const f=fixture({isAdmin:true});f.click('Alpha Project',{prefix:true});f.click('Order 25',{prefix:true});f.click('Main panels');assert.ok(f.nodes().some(n=>n.type==='main-panel-view'));
+test('both bulk actions preserve Main panels view and close desktop order action popovers',()=>{
+ const f=fixture({isAdmin:true,panels:sample().filter(p=>p.jobReference==='Alpha project')});f.click('Alpha Project',{prefix:true});f.click('Order 25',{prefix:true});inOrder(f,'25','Main panels').props.onClick();f.settle();assert.ok(f.nodes().some(n=>n.type==='main-panel-view'));
  if(!mobile){f.click('Actions for order 25');assert.equal(f.button('Actions for order 25').props['aria-expanded'],true);}
- f.click('Collapse all');assert.equal(openButtons(f).length,0);f.click('Alpha Project',{prefix:true});
- if(!mobile)assert.equal(f.button('Actions for order 25').props['aria-expanded'],false);
- f.click('Order 25',{prefix:true});assert.equal(f.button('Main panels').props['aria-pressed'],true);assert.ok(f.nodes().some(n=>n.type==='main-panel-view'));assert.deepEqual(f.calls,[]);
+ f.click('Open all');assert.equal(inOrder(f,'25','Main panels').props['aria-pressed'],true);if(!mobile){assert.equal(f.button('Actions for order 25').props['aria-expanded'],false);f.click('Actions for order 25');}
+ f.click('Collapse all');assert.equal(openButtons(f).length,0);f.click('Alpha Project',{prefix:true});if(!mobile)assert.equal(f.button('Actions for order 25').props['aria-expanded'],false);
+ f.click('Order 25',{prefix:true});assert.equal(inOrder(f,'25','Main panels').props['aria-pressed'],true);assert.ok(f.nodes().some(n=>n.type==='main-panel-view'));assert.deepEqual(f.calls,[]);
 });
 
-test('Collapse all closes both status lists while leaving their panels intact',()=>{
- const f=fixture(),before=JSON.stringify(f.props.cncPanels);f.search('BETA');f.click('Completed (',{prefix:true});assert.equal(f.button('Beta Project',{prefix:true}).props['aria-expanded'],true);f.click('Collapse all');assert.equal(openButtons(f).length,0);f.click('Pending (',{prefix:true});assert.equal(f.button('Beta Project',{prefix:true}).props['aria-expanded'],false);assert.equal(JSON.stringify(f.props.cncPanels),before);assert.deepEqual(f.calls,[]);
+test('bulk toggling reaches both status lists while preserving records and refreshed group state',()=>{
+ const f=fixture(),before=JSON.stringify(f.props.cncPanels);f.search('BETA');f.click('Open all');assert.ok(f.nodes().some(n=>n.type==='panel-rows'&&f.words(n).includes('BETA-C')));f.click('Completed (',{prefix:true});assert.ok(f.nodes().some(n=>n.type==='panel-rows'&&f.words(n).includes('BETA-D')));f.click('Collapse all');assert.equal(openButtons(f).length,0);f.click('Pending (',{prefix:true});assert.equal(f.button('Beta Project',{prefix:true}).props['aria-expanded'],false);f.click('Open all');f.props.cncPanels=f.props.cncPanels.map(p=>({...p}));f.settle();assert.ok(f.nodes().some(n=>n.type==='panel-rows'&&f.words(n).includes('BETA-C')));assert.equal(JSON.stringify(f.props.cncPanels),before);assert.deepEqual(f.calls,[]);
 });
+
