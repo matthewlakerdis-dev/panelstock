@@ -47,7 +47,7 @@ export function buildCncExcelRows(panels,splitDateTime,allPanels=panels) {
     const panelArea=sumCncPanelArea(areaPanels.filter(recorded));
     const sharedKnown=areaPanels.some(panel=>panel.panelAreaScope==='sheet'&&recorded(panel));
     const incompleteArea=!areaPanels.length||areaPanels.some(panel=>panel.panelAreaScope==='sheet'?!sharedKnown:!recorded(panel));
-    const recutNotes=[rejected.length?'Unusable — recut requested: '+rejected.map(panelLabel).filter(Boolean).join(', '):'',incompleteArea?'Recorded sheet panel area is missing or incomplete':''].filter(Boolean);
+    const recutNotes=[rejected.length?'Unusable — recut requested: '+rejected.map(panelLabel).filter(Boolean).join(', '):''].filter(Boolean);
     const savedPanel=completed&&group.panels.find(panel=>panel.offcutOutcome==='confirmed'&&(Array.isArray(panel.savedOffcuts)?panel.savedOffcuts.length:panel.offcutDetails));
     const savedOffcuts=savedPanel?(Array.isArray(savedPanel.savedOffcuts)?savedPanel.savedOffcuts:[savedPanel.offcutDetails]):[];
     const offcutDetails=savedOffcuts.map(offcut=>`${Math.max(Number(offcut.length)||0,Number(offcut.width)||0)} × ${Math.min(Number(offcut.length)||0,Number(offcut.width)||0)} mm · ${offcut.color||''} · ${offcut.material||''}${offcut.thickness?` · ${offcut.thickness}mm`:''}`).join('; ');
