@@ -482,7 +482,41 @@ def local_lookup(project_id):
 
 def load_projects(path=PROJECTS):
     value = read_json(path)
+    require(isinstance(value, dict), "Project directory is invalid")
+    require(("openProjects" in value) == ("openProjectScope" in value),
+            "Verified open-project snapshot is incomplete")
     projects = value.get("projects")
+    if "openProjectScope" in value:
+        # A verified filtered snapshot owns selection after activation. Older
+        # directory entries remain available for historical PO identity checks.
+        scope = value["openProjectScope"]
+        require(isinstance(scope, dict) and set(scope) == {
+            "version", "source", "statusField", "excludedStatus", "includedStatuses", "complete", "verifiedAt"}
+            and type(scope.get("version")) is int and scope["version"] == 1
+            and scope.get("source") == "/staff/projects"
+            and scope.get("statusField") == "form[status][]"
+            and scope.get("excludedStatus") == "7" and scope.get("complete") is True,
+            "Verified open-project scope is invalid")
+        statuses = scope.get("includedStatuses")
+        require(isinstance(statuses, list) and 0 < len(statuses) <= 25
+                and all(isinstance(item, str) and re.fullmatch(r"(?:0|[1-9][0-9]{0,15})", item)
+                        and item != "7" for item in statuses)
+                and len(set(statuses)) == len(statuses), "Verified open-project statuses are invalid")
+        try:
+            require(isinstance(scope.get("verifiedAt"), str), "Verified open-project time is invalid")
+            stamp = datetime.fromisoformat(scope["verifiedAt"].replace("Z", "+00:00"))
+            require(stamp.tzinfo is not None and stamp.utcoffset() is not None,
+                    "Verified open-project time is invalid")
+        except (ValueError, TypeError, OverflowError):
+            raise BridgeError("Verified open-project time is invalid") from None
+        require(isinstance(projects, list) and len(projects) <= 5000,
+                "Historical project directory is invalid")
+        history = {}
+        for row in projects:
+            require(isinstance(row, dict) and positive_id(row.get("projectPageId"))
+                    and row["projectPageId"] not in history, "Historical project directory is invalid")
+            history[row["projectPageId"]] = text(row.get("name"), 160, "project name")
+        projects = value.get("openProjects")
     require(isinstance(projects, list) and len(projects) <= 5000,
             "Project directory is invalid")
     result, seen = [], set()
@@ -492,8 +526,10 @@ def load_projects(path=PROJECTS):
         project_id = project["projectPageId"]
         require(project_id not in seen, "Project directory has duplicate identities")
         seen.add(project_id)
-        result.append({"projectPageId": project_id,
-                       "name": text(project.get("name"), 160, "project name")})
+        name = text(project.get("name"), 160, "project name")
+        if "openProjectScope" in value:
+            require(history.get(project_id) == name, "Open project does not match its saved directory identity")
+        result.append({"projectPageId": project_id, "name": name})
     return result
 
 

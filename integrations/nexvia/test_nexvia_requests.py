@@ -2024,5 +2024,71 @@ class QuoteTransportTests(unittest.TestCase):
         self.assertFalse((f.journal / "quotes").exists())
 
 
+class OpenProjectDirectoryTests(unittest.TestCase):
+    def snapshot(self):
+        return {"projects": [{"projectPageId": 60, "name": "Open project"},
+                             {"projectPageId": 61, "name": "Closed project"}],
+                "openProjects": [{"projectPageId": 60, "name": "Open project"}],
+                "openProjectScope": {"version": 1, "source": "/staff/projects",
+                    "statusField": "form[status][]", "excludedStatus": "7",
+                    "includedStatuses": ["1", "2", "3", "4", "5", "6", "9"],
+                    "complete": True, "verifiedAt": "2026-12-03T04:00:00+00:00"}}
+
+    def load(self, value):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "projects.json"
+            path.write_text(json.dumps(value))
+            before = path.read_bytes()
+            result = bridge.load_projects(path)
+            self.assertEqual(path.read_bytes(), before)
+            return result
+
+    def test_verified_selection_excludes_closed_history_and_keeps_wire_schema(self):
+        self.assertEqual(self.load(self.snapshot()), [{"projectPageId": 60, "name": "Open project"}])
+
+    def test_verified_empty_selection_does_not_restore_historical_projects(self):
+        value = self.snapshot()
+        value["openProjects"] = []
+        self.assertEqual(self.load(value), [])
+
+    def test_legacy_directory_is_supported_only_without_a_selection_scope(self):
+        value = self.snapshot()
+        value.pop("openProjectScope")
+        value.pop("openProjects")
+        self.assertEqual(self.load(value), value["projects"])
+
+    def test_bad_or_partial_scope_never_falls_back_to_legacy_closed_entries(self):
+        for changes in ({"version": True}, {"version": 2}, {"source": "/staff/other"},
+                        {"statusField": "other"}, {"excludedStatus": "8"}, {"complete": False},
+                        {"includedStatuses": ["7"]}, {"includedStatuses": ["07"]},
+                        {"includedStatuses": [True]}, {"includedStatuses": ["1", "1"]},
+                        {"includedStatuses": [str(i) for i in range(28) if i != 7]},
+                        {"includedStatuses": []}, {"verifiedAt": "not-a-date"},
+                        {"verifiedAt": "2026-12-03T04:00:00"}):
+            with self.subTest(changes=changes):
+                value = self.snapshot()
+                value["openProjectScope"].update(changes)
+                with self.assertRaises(bridge.BridgeError):
+                    self.load(value)
+        for scope in (None, {}, []):
+            value = self.snapshot()
+            value["openProjectScope"] = scope
+            with self.subTest(scope=scope), self.assertRaises(bridge.BridgeError):
+                self.load(value)
+        value = self.snapshot()
+        value.pop("openProjectScope")
+        with self.assertRaises(bridge.BridgeError):
+            self.load(value)
+
+    def test_selection_must_retain_exact_historical_identity(self):
+        for rows in (None, [{"projectPageId": 62, "name": "Unknown project"}],
+                     [{"projectPageId": 60, "name": "Different project"}],
+                     [{"projectPageId": 60, "name": "Open project"}] * 2):
+            value = self.snapshot()
+            value["openProjects"] = rows
+            with self.subTest(rows=rows), self.assertRaises(bridge.BridgeError):
+                self.load(value)
+
+
 if __name__ == "__main__":
     unittest.main()
