@@ -36,7 +36,7 @@ function fixture({panels=sample(),isAdmin=false}={}){
   if(!value||typeof value!=='object')return value;
   if(typeof value.type==='function'){
    const id=location+':'+value.type.name;let instance=instances.get(id);if(!instance||instance.type!==value.type){instance={type:value.type,hooks:[],cursor:0};instances.set(id,instance);}visited.add(id);instance.cursor=0;const previous=current;current=instance;
-   const incoming=value.type===api.CncJobGroups?{...value.props,renderGroup:rows=>jsx('panel-rows',{children:rows.map(p=>p.panelNumber).join(',')})}:value.props;
+   const incoming=value.type===api.CncJobGroups?{...value.props,renderGroup:rows=>jsx('panel-rows',{panels:rows,children:rows.map(p=>p.panelNumber).join(',')})}:value.props;
    const output=value.type(incoming);current=previous;return resolve(output,id);
   }
   return {...value,props:{...value.props,children:resolve(value.props.children,location+'/children')}};
@@ -100,5 +100,21 @@ test('both bulk actions preserve Main panels view and close desktop order action
 
 test('bulk toggling reaches both status lists while preserving records and refreshed group state',()=>{
  const f=fixture(),before=JSON.stringify(f.props.cncPanels);f.search('BETA');f.click('Open all');assert.ok(f.nodes().some(n=>n.type==='panel-rows'&&f.words(n).includes('BETA-C')));f.click('Completed (',{prefix:true});assert.ok(f.nodes().some(n=>n.type==='panel-rows'&&f.words(n).includes('BETA-D')));f.click('Collapse all');assert.equal(openButtons(f).length,0);f.click('Pending (',{prefix:true});assert.equal(f.button('Beta Project',{prefix:true}).props['aria-expanded'],false);f.click('Open all');f.props.cncPanels=f.props.cncPanels.map(p=>({...p}));f.settle();assert.ok(f.nodes().some(n=>n.type==='panel-rows'&&f.words(n).includes('BETA-C')));assert.equal(JSON.stringify(f.props.cncPanels),before);assert.deepEqual(f.calls,[]);
+});
+
+test('unusable attempts stay outside usable status lists and all group counts preserve good siblings',()=>{
+ const cutAt='2026-12-04T01:30:00Z',base={jobReference:'Alpha project',orderNumber:'25',sheetNumber:'1',uploadedAt:'2026-12-04'},panels=[
+  {...base,id:'failed',panelNumber:'Z5W12-17',status:'completed',completedAt:cutAt,completedBy:'Cutter',cncUnusable:{requestId:'request-one',reason:'Damaged during cutting'},cncReplacementId:'replacement'},
+  {...base,id:'good',panelNumber:'GOOD-SIBLING',status:'completed',completedAt:cutAt,completedBy:'Cutter'},
+  {...base,id:'uncut',panelNumber:'UNCUT',status:'pending'},
+  {...base,id:'replacement',panelNumber:'Z5W12-17',sheetNumber:'2',status:'pending',cncRecutRequestId:'request-one',cncRecutOf:'failed'},
+  {...base,id:'aggregate',panelNumber:'Z5W12-17, GOOD-SIBLING',status:'completed',completedAt:cutAt,cncRecutAggregate:{childIds:['failed','good']}}
+ ],before=JSON.stringify(panels),f=fixture({panels,isAdmin:true});
+ const summary=(prefix,expected)=>assert.ok(f.words(f.button(prefix,{prefix:true})).includes(expected),prefix+' summary: '+expected),listed=()=>f.nodes().filter(node=>node.type==='panel-rows').flatMap(node=>Array.from(node.props.panels,panel=>panel.id));
+ assert.equal(f.words(f.button('Pending (',{prefix:true})).replace(/\s/g,''),'Pending(2)');assert.equal(f.words(f.button('Completed (',{prefix:true})).replace(/\s/g,''),'Completed(1)');f.click('Open all');assert.deepEqual(listed().sort(),['replacement','uncut']);
+ summary('Alpha Project','2 pending · 1 complete · 1 unusable');summary('Order 25','2 pending · 1 complete · 1 unusable');summary('Sheet 1','1 pending · 1 complete · 1 unusable');summary('Sheet 2','1 pending · 0/1 complete');
+ f.click('Completed (',{prefix:true});assert.deepEqual(listed(),['good']);summary('Sheet 1','1 pending · 1 complete · 1 unusable');
+ f.props.cncPanels=panels.map(panel=>panel.id==='replacement'?{...panel,status:'completed',completedAt:'2026-12-04T02:30:00Z',completedBy:'Next cutter'}:panel);f.settle();assert.deepEqual(listed().sort(),['good','replacement']);summary('Alpha Project','1 pending · 2 complete · 1 unusable');summary('Order 25','1 pending · 2 complete · 1 unusable');
+ assert.equal(f.props.cncPanels.find(panel=>panel.id==='failed').status,'completed');assert.equal(f.props.cncPanels.find(panel=>panel.id==='failed').completedAt,cutAt);assert.equal(JSON.stringify(panels),before);assert.equal(f.calls.length,0,'display changes never rewrite cutting history');
 });
 

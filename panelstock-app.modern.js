@@ -15904,11 +15904,13 @@ function compareCncOrders(a, b) {
     return h("div", { className: "space-y-3 p-2", children: Array.from(groups, ([job, rows]) => {
       const open = expanded.has(job) ? expanded.get(job) : Boolean(query.trim());
       const total = allPanels.filter((p) => jobKey(p) === job);
-      const done = total.filter((p) => p.status === "completed").length;
+      const done = total.filter((p) => !p.cncRecutAggregate && !p.cncUnusable && p.status === "completed").length;
+      const pending = total.filter((p) => !p.cncRecutAggregate && !p.cncUnusable && p.status !== "completed").length;
+      const unusable = total.filter((p) => !p.cncRecutAggregate && p.cncUnusable).length;
       return h("section", { className: "bg-white border border-neutral-200 rounded-xl overflow-hidden", children: [
         h("button", { type: "button", "aria-expanded": open, onClick: () => setExpanded((previous) => { const next = new Map(previous); next.set(job, !open); return next; }), className: "min-h-[64px] w-full flex flex-wrap items-center justify-between gap-2 px-4 py-5 text-left bg-neutral-100 hover:bg-neutral-200", children: [
           h("span", { className: "min-w-0 break-words font-semibold text-sm text-neutral-800", children: job || "No job reference" }),
-          h("span", { className: "text-xs text-neutral-500", children: (total.length - done) + " pending · " + done + "/" + total.length + " complete " + (open ? "▾" : "▸") })
+          h("span", { className: "text-xs text-neutral-500", children: (unusable ? pending + " pending · " + done + " complete · " + unusable + " unusable " : pending + " pending · " + done + "/" + total.length + " complete ") + (open ? "▾" : "▸") })
         ] }),
         h("div", { hidden: !open, children: h(CncOrderGroups, { panels: rows, allPanels: total, query, groupExpansion, renderGroup, onCompleteSheet, onReportUnusable, onRemoveScheduled, onPrintOffcutLabels, onReuploadDrawings, onResetQa, renderComponentLinks }) })
       ] }, job);
@@ -15930,12 +15932,14 @@ function compareCncOrders(a, b) {
     return h("div", { className: "space-y-2 py-2 pl-6 pr-2 sm:pl-10", children: Array.from(groups).sort(([a], [b]) => compareCncOrders(a, b)).map(([order, rows]) => {
       const open = expanded.has(order) ? expanded.get(order) : Boolean(query.trim());
       const total = allPanels.filter((p) => p.orderNumber === order);
-      const done = total.filter((p) => p.status === "completed").length;
+      const done = total.filter((p) => !p.cncRecutAggregate && !p.cncUnusable && p.status === "completed").length;
+      const pending = total.filter((p) => !p.cncRecutAggregate && !p.cncUnusable && p.status !== "completed").length;
+      const unusable = total.filter((p) => !p.cncRecutAggregate && p.cncUnusable).length;
       return h("section", { className: "overflow-hidden rounded-lg border border-cyan-100 bg-cyan-50/40", children: [
         h("div", {className:"flex flex-wrap items-center gap-2 bg-cyan-50 px-2 py-1.5",children:[
         h("button", { type: "button", "aria-expanded": open, onClick: () => setExpanded((previous) => { const next = new Map(previous); next.set(order, !open); return next; }), className: "flex min-h-11 w-full items-center justify-between gap-3 px-3 py-2 text-left hover:bg-cyan-100/60 sm:w-auto sm:flex-1", children: [
           h("span", { className: "min-w-0 break-words font-semibold text-sm text-neutral-800", children: "Order " + order }),
-          h("span", { className: "shrink-0 text-xs text-neutral-500", children: (total.length - done) + " pending · " + done + "/" + total.length + " complete " + (open ? "▾" : "▸") })
+          h("span", { className: "shrink-0 text-xs text-neutral-500", children: (unusable ? pending + " pending · " + done + " complete · " + unusable + " unusable " : pending + " pending · " + done + "/" + total.length + " complete ") + (open ? "▾" : "▸") })
         ] }),
           onReuploadDrawings && h("button",{type:"button","aria-label":"Re-upload CNC drawings for order "+order,onClick:()=>onReuploadDrawings({project:total[0]?.jobReference||rows[0].jobReference||"",orderNumber:String(order)}),className:"shrink-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-cyan-800",children:"Re-upload CNC drawings"}),
           renderComponentLinks && renderComponentLinks({project:total[0]?.jobReference||rows[0].jobReference||"",orderNumber:String(order)}),
@@ -15967,12 +15971,14 @@ function compareCncOrders(a, b) {
     return h("div", { className: "space-y-2", children: Array.from(groups).sort(([a], [b]) => String(a).localeCompare(String(b), "en", { numeric: true, sensitivity: "base" })).map(([sheet, rows]) => {
       const open = expanded.has(sheet) ? expanded.get(sheet) : false;
       const total = allPanels.filter((p) => String(p.sheetNumber ?? "").trim() === sheet);
-      const done = total.filter((p) => p.status === "completed").length;
+      const done = total.filter((p) => !p.cncRecutAggregate && !p.cncUnusable && p.status === "completed").length;
+      const pending = total.filter((p) => !p.cncRecutAggregate && !p.cncUnusable && p.status !== "completed").length;
+      const unusable = total.filter((p) => !p.cncRecutAggregate && p.cncUnusable).length;
       return h("section", { className: "bg-white border border-neutral-200 rounded-xl overflow-hidden", children: [
         h("div", { className: "flex flex-wrap items-center gap-2 bg-neutral-50 px-4 py-3", children: [
           h("button", { type: "button", "aria-expanded": open, onClick: () => setExpanded((previous) => { const next = new Map(previous); next.set(sheet, !open); return next; }), className: "flex min-h-[56px] w-full min-w-0 flex-wrap items-center justify-between gap-3 py-3 text-left sm:w-auto sm:flex-1", children: [
             h("span", { className: "min-w-0 break-words font-semibold text-sm text-neutral-800", children: "Sheet " + sheet }),
-            h("span", { className: "text-xs text-neutral-500", children: (total.length - done) + " pending · " + done + "/" + total.length + " complete " + (open ? "▾" : "▸") })
+            h("span", { className: "text-xs text-neutral-500", children: (unusable ? pending + " pending · " + done + " complete · " + unusable + " unusable " : pending + " pending · " + done + "/" + total.length + " complete ") + (open ? "▾" : "▸") })
           ] }),
           onCompleteSheet && total.some(p => p.status === "pending") && h("button", { type: "button", onClick: () => onCompleteSheet({jobReference: rows[0].jobReference || "", orderNumber: rows[0].orderNumber, sheetNumber: rows[0].sheetNumber}), className: "shrink-0 rounded-lg bg-green-700 px-3 py-2 text-xs font-semibold text-white hover:bg-green-800", children: "Complete sheet" }),
           onReportUnusable && total.some(p => !p.cncUnusable && !p.cncRecutAggregate) && h("button", { type: "button", onClick: () => onReportUnusable({project: rows[0].jobReference || "", jobReference: rows[0].jobReference || "", orderNumber: rows[0].orderNumber, sheetNumber: rows[0].sheetNumber}), style:{minHeight:44}, className:"shrink-0 rounded-lg border border-red-300 bg-white px-3 py-2 text-xs font-semibold text-red-700", children:"Report unusable panels" }),
@@ -16565,7 +16571,7 @@ function compareCncOrders(a, b) {
     useEffect(()=>{let active=true;if(recutEnabled)void onRecutRequest("/cnc/recuts").then(result=>{if(active){setRecutData(recutService.verifyQueue(result));setRecutError("");}}).catch(error=>{if(active)setRecutError(error.message||"Recut requests could not be loaded.");});return()=>{active=false;};},[cncPanels]);
     const recutCount=recutData?recutData.items.filter(recutService.active).length:null;
     const pending = cncPanels.filter((p) => !p.cncRecutAggregate && !p.cncUnusable && p.status !== "completed");
-    const completed = cncPanels.filter((p) => !p.cncRecutAggregate && p.status === "completed");
+    const completed = cncPanels.filter((p) => !p.cncRecutAggregate && !p.cncUnusable && p.status === "completed");
     const rows = view === "pending" ? pending : view === "completed" ? completed : [];
     const filtered = rows.filter(
       (p) => `${p.orderNumber} ${p.jobReference || ""} ${p.sheetNumber} ${p.panelNumber}`.toLowerCase().includes(q.toLowerCase())

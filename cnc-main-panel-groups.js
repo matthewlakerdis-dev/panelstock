@@ -78,7 +78,7 @@
       if(state.role!=='main')continue;
       const key=labelKey(state.panel),candidates=parents.get(key)||[];candidates.push(state);parents.set(key,candidates);
       const sticker=state.sticker&&!state.sticker.invalid&&state.sticker.role==='main'?state.sticker:null;
-      groupsById.set(state.panel.id,{main:state.panel,mainVisible:state.visible,labels:state.labels,caps:[],areaM2:sticker?.areaM2??null,qaStatus:state.panel.status==='completed'&&qaLabels[state.server?.status]?state.server.status:null,source:state.source});
+      groupsById.set(state.panel.id,{main:state.panel,mainVisible:state.visible,labels:state.labels,caps:[],areaM2:sticker?.areaM2??null,qaStatus:!state.panel.cncUnusable&&state.panel.status==='completed'&&qaLabels[state.server?.status]?state.server.status:null,source:state.source});
     }
     for(const state of states){
       if(state.role==='main')continue;
@@ -109,7 +109,7 @@
     return {groups,review,counts:{totalRecords:all.length,matchingRecords:states.filter(state=>state.visible).length,shownRecords,mainEntries:groups.length,capEntries:groups.reduce((sum,group)=>sum+group.caps.length,0),reviewEntries:review.length},hasContext:groups.some(group=>!group.mainVisible||group.caps.some(cap=>!cap.visible))};
   }
 
-  function cutLabel(panel){return panel?.status==='completed'?'Cut':panel?.status==='pending'?'Awaiting cut':'Cutting status not recorded';}
+  function cutLabel(panel){return panel?.cncUnusable?'Unusable cut':panel?.status==='completed'?'Cut':panel?.status==='pending'?'Awaiting cut':'Cutting status not recorded';}
   function sheetLabel(panel){return String(panel?.sheetNumber??'').trim()||'—';}
   function quantityLabel(panel){const quantity=Number(panel?.quantity??panel?.qty);return Number.isInteger(quantity)&&quantity>1?' · Qty '+quantity:'';}
   function sideLabel(cap){const sides=[...new Set(cap.sides)].map(side=>sideNames[side]).filter(Boolean);return sides.length?(sides.join(' / ')+' cap'+(sides.length>1?'s':'')):'Cap';}
