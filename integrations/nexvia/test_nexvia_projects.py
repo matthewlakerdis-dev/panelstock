@@ -44,6 +44,17 @@ def search_state(selected=None, empty=False):
 
 
 STATUSES = ["1", "2", "3", "4", "5", "6", "9"]
+NATIVE_STATUS_OPTIONS = [("my projects", "My Projects only"), ("exported", "Exported only"),
+                         ("1", "Pending"), ("2", "In Production"), ("4", "Site Commenced"),
+                         ("5", "Handover"), ("3", "Completed"), ("6", "Check Final Costs"),
+                         ("9", "On Hold"), ("7", "Closed")]
+
+
+def observed_search_state(selected=None):
+    state = search_state(selected)
+    state["options"] = [{"value": value, "label": label, "disabled": False}
+                        for value, label in NATIVE_STATUS_OPTIONS]
+    return state
 
 
 def scoped_capture(rows=None):
@@ -63,6 +74,34 @@ class OpenProjectScopeTests(unittest.TestCase):
                                           ("csrfToken", "PRIVATE-CSRF")]
                          + [(projects.STATUS_FIELD, value) for value in STATUSES])
         self.assertEqual(plan["mode"], "cards")
+
+    def test_observed_scope_modifiers_are_never_selected_or_sent(self):
+        state = observed_search_state(["my projects", "exported", "7", "2"])
+        plan = projects.native_search_plan(state)
+        self.assertEqual(plan["statuses"], STATUSES)
+        self.assertEqual([value for key, value in plan["fields"] if key == projects.STATUS_FIELD], STATUSES)
+        self.assertFalse(projects.matches_search_request(SimpleNamespace(method="POST", url=plan["action"],
+            post_data=urlencode([tuple(pair) for pair in state["fields"]])), plan))
+        state["options"][0]["label"] = "  My   Projects only\n"
+        self.assertEqual(projects.native_search_plan(state)["statuses"], STATUSES)
+
+    def test_unknown_scope_modifiers_or_changed_source_pairs_are_rejected(self):
+        for value, label in (("my projects", "My Projects"), ("exported", "All projects"),
+                             ("exported", "My Projects only"), ("mine", "My Projects only"),
+                             ("EXPORTED", "Exported only"), ("exported ", "Exported only")):
+            state = observed_search_state()
+            state["options"][0] = {"value": value, "label": label, "disabled": False}
+            with self.subTest(value=value, label=label), self.assertRaisesRegex(
+                    projects.ProjectRefreshError, "status identity changed"):
+                projects.native_search_plan(state)
+
+    def test_filtered_scope_rejects_any_retained_native_modifier(self):
+        self.assertEqual(projects.verify_filtered_state(observed_search_state(STATUSES), STATUSES, "cards")["statuses"], STATUSES)
+        for modifier in ("my projects", "exported"):
+            for selected in (STATUSES + [modifier], STATUSES[:-1] + [modifier]):
+                with self.subTest(modifier=modifier, selected=selected), self.assertRaisesRegex(
+                        projects.ProjectRefreshError, "filter was not retained"):
+                    projects.verify_filtered_state(observed_search_state(selected), STATUSES, "cards")
 
     def test_changed_native_form_or_status_mapping_is_rejected(self):
         mutations = [
@@ -171,10 +210,12 @@ class OpenProjectScopeTests(unittest.TestCase):
                 primary.add_cookies([{"name": "session", "value": "PRIVATE-USER-COOKIE", "domain": "lennox.nexvia.com.au", "path": "/"}])
                 before = primary.cookies()
                 posts, visits, cleanup = [], [], []
-                def html(selected=(), later=False):
-                    options = ''.join('<option value="'+value+'"'+(' selected' if value in selected else '')+'>'+('Closed' if value == '7' else 'Status '+value)+'</option>' for value in ("1", "2", "4", "5", "3", "6", "9", "7"))
+                def html(selected=None, later=False):
+                    initial = selected is None
+                    selected = ["my projects", "exported"] if initial else selected
+                    options = ''.join('<option value="'+value+'"'+(' selected' if value in selected else '')+'>'+label+'</option>' for value, label in NATIVE_STATUS_OPTIONS)
                     return ('<form method="post" action="'+projects.ORIGIN+projects.INDEX_PATH+'">'
-                        '<input name="form[name]" value="'+('' if selected else 'PRIVATE previous search')+'">'
+                        '<input name="form[name]" value="'+('PRIVATE previous search' if initial else '')+'">'
                         '<select name="form[mode]"><option value="cards">Cards</option></select>'
                         '<input type="hidden" name="csrfToken" value="PRIVATE-CSRF">'
                         '<select name="form[status][]" multiple>'+options+'</select></form>'
@@ -188,7 +229,7 @@ class OpenProjectScopeTests(unittest.TestCase):
                         return route.fulfill(status=200, content_type="text/html", body=html(STATUSES))
                     self.assertEqual(req.method, "GET")
                     self.assertIn(req.url, {projects.ORIGIN+projects.INDEX_PATH, projects.ORIGIN+projects.INDEX_PATH+'?page=2'})
-                    return route.fulfill(status=200, content_type="text/html", body=html(STATUSES if posts else (), later='page=2' in req.url))
+                    return route.fulfill(status=200, content_type="text/html", body=html(STATUSES if posts else None, later='page=2' in req.url))
                 class PageProxy:
                     def __init__(self, page): self.page = page
                     def __getattr__(self, name): return getattr(self.page, name)
@@ -214,6 +255,8 @@ class OpenProjectScopeTests(unittest.TestCase):
                 parsed = projects.parse_qsl(posts[0], keep_blank_values=True)
                 self.assertEqual(dict(parsed)['form[name]'], '')
                 self.assertEqual([value for key,value in parsed if key==projects.STATUS_FIELD], ['1','2','4','5','3','6','9'])
+                self.assertNotIn('my projects', [value for key,value in parsed if key==projects.STATUS_FIELD])
+                self.assertNotIn('exported', [value for key,value in parsed if key==projects.STATUS_FIELD])
                 self.assertEqual(cleanup,[True])
                 self.assertEqual(browser.contexts,[primary])
                 self.assertEqual(primary.cookies(),before)

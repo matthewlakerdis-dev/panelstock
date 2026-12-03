@@ -33,7 +33,7 @@ MAX_BUNDLE_BYTES = 4 * 1024 * 1024
 MAX_CONFIG_BYTES = 64 * 1024
 MAX_CACHE_BYTES = 8 * 1024 * 1024
 MAX_MODULE_BYTES = 32 * 1024 * 1024
-BACKUP_NAME = "nexvia-backup-before-open-projects-update-v1"
+BACKUP_NAME = "nexvia-backup-before-open-projects-update-v2"
 CACHE_NAME = "nexvia-projects.json"
 STATE_NAME = "nexvia-project-refresh.json"
 

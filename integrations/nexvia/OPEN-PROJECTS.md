@@ -6,6 +6,13 @@ project filter. The project list is a search form that posts to
 filter to exclude Closed projects, rather than deciding a project's status
 from its name or from an incomplete earlier directory.
 
+Version 2 also recognizes two observed options in that same status control:
+`My Projects only` with value `my projects`, and `Exported only` with value
+`exported`. These are listing modifiers, not workflow statuses. Neither is
+selected for the directory refresh. The exporter selects every individual
+numeric workflow status except Closed `7`. Unknown nonnumeric options still
+stop the check instead of being silently treated as a workflow status.
+
 The update contains exactly two NAS modules:
 
 - `nexvia_projects.py`
@@ -35,7 +42,7 @@ remain available when their project is no longer offered for new selection.
 ## Existing NAS installation
 
 Use the checksummed, self-contained
-`releases/install_nexvia_open_projects_update_v1.py` release. The unbundled
+`releases/install_nexvia_open_projects_update_v2.py` release. The unbundled
 source template is not an installer payload.
 
 The installer accepts only the exact supported two-module baseline or an exact
@@ -59,7 +66,39 @@ watcher running.
 No PO is created, retried or changed by this installer. No quote or PO PDF is
 uploaded and no confirmation email is sent by the update.
 
-## Release verification
+## Version 2 release verification
+
+Release: `releases/install_nexvia_open_projects_update_v2.py` (274,587 bytes).
+
+SHA-256: `001e23471ec946fbc452644338e9e2b469471b2046382c828eb1b83318afa33a`
+
+The release contains these reviewed runtime payloads:
+
+| Module | SHA-256 |
+| --- | --- |
+| `nexvia_projects.py` | `38d65d7c297c61f850bd0ab2181f46e2fea836e1101bc75f22bdca702d7e676b` |
+| `nexvia_requests.py` | `f0448a8b12d5490e6612cafa3992989e196c786aa7e24ee6c5c59d3061e0d1ab` |
+
+The V1 artifact below remains immutable and is not the V2 rollout payload.
+
+Replay the frozen V2 release into a temporary destination with:
+
+```sh
+python -B integrations/nexvia/build_open_projects_v2_installer.py --output /tmp/install_nexvia_open_projects_update_v2.py
+python -B -m unittest discover -s integrations/nexvia -p test_install_nexvia_open_projects_update.py
+```
+
+The V2 builder delegates explicit source builds to the reviewed two-module
+packager. Default builds replay the exact V2 archive and verify its frozen digest
+before publication. It inherits all earlier archive,
+hardlink and symlink protections. The V1 builder and release are unchanged.
+
+## Retained version 1 artifact
+
+Version 1 did not recognize the two native listing modifiers above. A failed
+native preflight does not activate replacement modules or publish a new project
+cache; use Version 2 for that observed form. The V1 release is retained only for
+reproduction of its published checksum.
 
 Release: `releases/install_nexvia_open_projects_update_v1.py` (273,859 bytes).
 
@@ -72,7 +111,7 @@ The release contains these reviewed runtime payloads:
 | `nexvia_projects.py` | `4550d2ba7701e92628bb155f205d5cc268f777261ad8dd7ec2ec1378c63d4936` |
 | `nexvia_requests.py` | `f0448a8b12d5490e6612cafa3992989e196c786aa7e24ee6c5c59d3061e0d1ab` |
 
-Replay the frozen release into a temporary destination with:
+Replay the frozen V1 release into a temporary destination with:
 
 ```sh
 python -B integrations/nexvia/build_open_projects_installer.py --output /tmp/install_nexvia_open_projects_update_v1.py

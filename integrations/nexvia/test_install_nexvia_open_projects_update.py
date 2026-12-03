@@ -15,6 +15,7 @@ from unittest.mock import patch
 from urllib.parse import urlencode
 
 import build_open_projects_installer as builder
+import build_open_projects_v2_installer as builder_v2
 import install_nexvia_open_projects_update as installer
 
 
@@ -571,6 +572,118 @@ def decoded_payload():
             with self.assertRaisesRegex(ValueError, "symlink"):
                 builder.build(symlink, source_root=root)
             self.assertEqual(archive.read_bytes(), b"# Existing reviewed archive\n")
+
+
+class OpenProjectsV2BuilderTests(unittest.TestCase):
+    def test_frozen_v2_archive_payload_and_replay_match_reviewed_modifiers_update(self):
+        archive = Path(builder_v2.__file__).resolve().parent / builder_v2.ARCHIVE
+        raw = archive.read_bytes()
+        checksum = "001e23471ec946fbc452644338e9e2b469471b2046382c828eb1b83318afa33a"
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), checksum)
+        self.assertEqual(builder_v2.ARCHIVE_SHA256, checksum)
+        namespace = {"__name__":"reviewed_open_projects_v2_release"}
+        exec(compile(raw, str(archive), "exec"), namespace)
+        self.assertEqual(namespace["BACKUP_NAME"], "nexvia-backup-before-open-projects-update-v2")
+        self.assertEqual(namespace["PRIOR_SHA256"], {
+            "nexvia_projects.py":"10c95c70087170736f6b62e1ace64833837fe337a8252687430e8dc5c85944ee",
+            "nexvia_requests.py":"4af6b0426bec06640e0530354ab8bd384c9ce944e91fba349e2b430c01a83be7"})
+        files = namespace["decoded_payload"]()
+        expected = {"nexvia_projects.py":"38d65d7c297c61f850bd0ab2181f46e2fea836e1101bc75f22bdca702d7e676b",
+                    "nexvia_requests.py":"f0448a8b12d5490e6612cafa3992989e196c786aa7e24ee6c5c59d3061e0d1ab"}
+        self.assertEqual(set(files), set(expected))
+        self.assertEqual({name:hashlib.sha256(data).hexdigest() for name,data in files.items()}, expected)
+        fixture = Fixture()
+        self.addCleanup(fixture.temp.cleanup)
+        fixture.new = files
+        original_evidence, original_config = fixture.evidence(), fixture.config.read_bytes()
+        namespace["PRIOR_SHA256"] = {name:hashlib.sha256(data).hexdigest() for name,data in fixture.old.items()}
+        result = namespace["install"](fixture.root, fixture.proc, native_checker=fixture.native,
+                                      checker=fixture.checker, launch=fixture.launch, now=NOW)
+        self.assertTrue(result["nativeVerified"])
+        self.assertTrue(result["contractsVerified"])
+        self.assertEqual(json.loads(fixture.cache.read_text())["openProjects"], [fixture.initial_cache["projects"][1]])
+        self.assertEqual(fixture.events, ["native", "contracts", "launch"])
+        self.assertEqual(fixture.evidence(), original_evidence)
+        self.assertEqual(fixture.config.read_bytes(), original_config)
+        self.assertTrue((fixture.root / "nexvia-backup-before-open-projects-update-v2").is_dir())
+        self.assertFalse((fixture.root / "nexvia-backup-before-open-projects-update-v1").exists())
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "frozen-v2-replay.py"
+            self.assertEqual(builder_v2.build(output), (checksum, len(raw)))
+            self.assertEqual(output.read_bytes(), raw)
+
+    def source_fixture(self, root):
+        template = '''import base64,json
+BUNDLE_BASE64 = ""
+FILES = {"nexvia_projects.py", "nexvia_requests.py"}
+BACKUP_NAME = "nexvia-backup-before-open-projects-update-v2"
+def decoded_payload():
+    return {name:base64.b64decode(row['contentBase64']) for name,row in json.loads(base64.b64decode(BUNDLE_BASE64)).items()}
+'''
+        (root / builder_v2.TEMPLATE).write_text(template)
+        files = {name:("# V2 fixture " + name + "\n").encode() for name in builder_v2.FILES}
+        for name,raw in files.items():
+            (root / name).write_bytes(raw)
+        (root / "nexvia_session_keeper.py").write_bytes(b"# Existing private auth keeper\n")
+        (root / "nexvia_quote_registration.py").write_bytes(b"# Existing reviewed quote runtime\n")
+        releases = root / "releases"
+        releases.mkdir()
+        (releases / "install_nexvia_open_projects_update_v1.py").write_bytes(b"# Immutable original V1\n")
+        return files
+
+    def test_v2_explicit_source_build_uses_current_modules_without_replaying_v1(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            files = self.source_fixture(root)
+            original_v1 = (root / builder.ARCHIVE).read_bytes()
+            output = root / "generated-v2.py"
+            first = builder_v2.build(output, source_root=root)
+            self.assertEqual(builder_v2.build(output, source_root=root), first)
+            namespace = {"__name__":"synthetic_generated_v2"}
+            exec(compile(output.read_bytes(), str(output), "exec"), namespace)
+            self.assertEqual(namespace["decoded_payload"](), files)
+            self.assertEqual(namespace["BACKUP_NAME"], "nexvia-backup-before-open-projects-update-v2")
+            self.assertEqual((root / builder.ARCHIVE).read_bytes(), original_v1)
+            self.assertEqual((root / "nexvia_session_keeper.py").read_bytes(), b"# Existing private auth keeper\n")
+            self.assertEqual((root / "nexvia_quote_registration.py").read_bytes(), b"# Existing reviewed quote runtime\n")
+
+    def test_v2_pinned_default_replays_only_its_archive_and_rejects_tampering(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.source_fixture(root)
+            archive = root / builder_v2.ARCHIVE
+            original = b"# Synthetic frozen V2\n"
+            archive.write_bytes(original)
+            checksum = hashlib.sha256(original).hexdigest()
+            output = root / "replayed-v2.py"
+            with patch.object(builder_v2, "__file__", str(root / "build_open_projects_v2_installer.py")), \
+                 patch.object(builder_v2, "ARCHIVE_SHA256", checksum):
+                self.assertEqual(builder_v2.build(output), (checksum, len(original)))
+                self.assertEqual(output.read_bytes(), original)
+                output.write_bytes(b"Retain previous destination")
+                archive.write_bytes(original + b"# Unexpected archive edit\n")
+                with self.assertRaisesRegex(ValueError, "immutable V2 open-project installer changed"):
+                    builder_v2.build(output)
+                self.assertEqual(output.read_bytes(), b"Retain previous destination")
+            self.assertEqual((root / builder.ARCHIVE).read_bytes(), b"# Immutable original V1\n")
+
+    def test_v2_builder_cannot_overwrite_v1_v2_archives_or_their_aliases(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.source_fixture(root)
+            archive_v1, archive_v2 = root / builder.ARCHIVE, root / builder_v2.ARCHIVE
+            archive_v2.write_bytes(b"# Immutable reviewed V2\n")
+            originals = {path:path.read_bytes() for path in (archive_v1, archive_v2)}
+            aliases = []
+            for index,path in enumerate(originals):
+                alias = root / ("archive-alias-" + str(index) + ".py")
+                alias.hardlink_to(path)
+                aliases.append(alias)
+            for output in (*originals, *aliases):
+                with self.subTest(path=output.name), self.assertRaisesRegex(ValueError, "reviewed installer archive"):
+                    builder_v2.build(output, source_root=root)
+            for path,original in originals.items():
+                self.assertEqual(path.read_bytes(), original)
 
 
 if __name__ == "__main__":

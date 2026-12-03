@@ -34,6 +34,8 @@ PAGE_KEYS = {"page", "p", "offset", "skip", "take", "limit", "per_page", "page_s
 CONTEXT_KEYS = {"sort", "order", "direction", "status", "view"}
 STATUS_FIELD = "form[status][]"
 CLOSED_STATUS = "7"
+# Native scope modifiers share the status select but are not project statuses.
+STATUS_SCOPE_MODIFIERS = {"my projects": "my projects only", "exported": "exported only"}
 SCOPE_KEYS = {"version", "source", "statusField", "excludedStatus", "includedStatuses", "complete", "verifiedAt"}
 ACTION_PATH = re.compile(r"(?:^|[/_.-])(?:upload|delete|remove|save|create|add|modify|close|reopen|approve|send|email|print|logout|security|reset|archive|activate|deactivate|lock|unlock|move|copy|duplicate|restore|confirm|resend|update|submit)(?:[/_.-]|$)", re.I)
 VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
@@ -371,8 +373,13 @@ def native_search_plan(state):
             "The native Closed project status changed")
     specific = []
     for item in options:
+        label = " ".join(item["label"].split()).casefold()
+        if item["value"] in STATUS_SCOPE_MODIFIERS:
+            require(STATUS_SCOPE_MODIFIERS[item["value"]] == label,
+                    "The native project status identity changed")
+            continue
         if item["disabled"] or not item["value"] or re.match(
-                r"^(?:please\s+)?(?:all|any|none|select|choose)\b", " ".join(item["label"].split()), re.I):
+                r"^(?:please\s+)?(?:all|any|none|select|choose)\b", label, re.I):
             continue
         require(re.fullmatch(r"(?:0|[1-9][0-9]{0,15})", item["value"]),
                 "The native project status identity changed")
