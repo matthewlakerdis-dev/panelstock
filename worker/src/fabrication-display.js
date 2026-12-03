@@ -4,6 +4,7 @@ import {splitDateTimeForExport} from './reports.js';
 import {fabricationProductionReportRows} from './fabrication-production-report.js';
 import {readPanelAreas} from './qa-panel-area.js';
 import {isCncAggregate,isCncUnusable} from './cnc-recut-state.js';
+import {attestCncPanelAreaCorrections,previewCncPanelAreas,saveCncPanelAreas} from './cnc-panel-area-repair.js';
 
 const KEY='fabrication-display';
 const TOKEN_KEY='fabrication-display-token';
@@ -97,7 +98,7 @@ export function fabricationSnapshot({projects,settings,panels,qaRecords,areas,di
 }
 
 function snapshot(store,date){
-  return fabricationSnapshot({projects:store.ensureProjectRecords(),settings:fabricationSettings(store),panels:store.read('app:cncPanels',[]),qaRecords:store.readQaForDispatch(),areas:readPanelAreas(store),directory:store.read('purchase-request:projects',[]),date});
+  return fabricationSnapshot({projects:store.ensureProjectRecords(),settings:fabricationSettings(store),panels:attestCncPanelAreaCorrections(store,store.read('app:cncPanels',[])),qaRecords:store.readQaForDispatch(),areas:readPanelAreas(store),directory:store.read('purchase-request:projects',[]),date});
 }
 
 export function readPublicFabricationDisplay(store,token){
@@ -114,6 +115,8 @@ export function readPublicFabricationDisplay(store,token){
 export function handleFabricationDisplay(store,path,method,body,actor){
   check(store.env.FABRICATION_DISPLAY_ENABLED==='true','Not found',404);
   check(actor.isAdmin,'Administrator access is required to configure the fabrication display',403);
+  if(path==='/fabrication-display/cnc-areas/preview'){check(method==='POST','Method not allowed',405);return previewCncPanelAreas(store,body,actor);}
+  if(path==='/fabrication-display/cnc-areas/save'){check(method==='POST','Method not allowed',405);return saveCncPanelAreas(store,body,actor);}
   if(path==='/fabrication-display/share'){
     check(method==='POST','Method not allowed',405);
     let token=store.read(TOKEN_KEY,'');

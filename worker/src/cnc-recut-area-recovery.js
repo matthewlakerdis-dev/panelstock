@@ -2,6 +2,7 @@ import {cncFabricationAreaFor} from './cnc-fabrication-area.js';
 import {capReference,qaAssemblyRelation,isQaComponent,assemblyQaApplies,qaPanelsById} from './qa-assemblies.js';
 import {isCncUnusable,isCncUsable} from './cnc-recut-state.js';
 import {normalizeCncInput} from './cnc-input.js';
+import {verifiedCncPanelAreaFor} from './cnc-panel-area-repair.js';
 
 const normal=value=>String(value??'').trim().replace(/\s+/g,' ').toLocaleLowerCase('en-AU');
 const orderKey=panel=>{const value=normalizeCncInput(panel);return JSON.stringify([normal(value.jobReference),normal(value.orderNumber)]);};
@@ -23,7 +24,7 @@ export function recoverCncRecutUsableArea(rows,allPanels=rows,assemblyGraph=null
   const sheetRows=allPanels.filter(panel=>sheetKey(panel)===sheet);
   if(sheetRows.length!==rows.length)return null;
   const ids=new Set(),identities=new Set(),references=new Set();
-  let sum=0,usable=0;
+  let sum=0,usable=0,explicitSum=0,explicitUsable=0,allScheduled=true,allExplicit=true,anyExplicit=false;
   for(const panel of rows){
     if(!panel||!singleQuantity(panel)||panel.status!=='completed'||panel.cncRecutAggregate||panel.cncRecutPartOf||!oneReference(panel)||
       panel.panelAreaScope!=='sheet'||Number(panel.totalPanelArea)!==total||sheetKey(panel)!==sheet||
@@ -33,14 +34,21 @@ export function recoverCncRecutUsableArea(rows,allPanels=rows,assemblyGraph=null
     if(originals.length!==1||!sheetRows.includes(originals[0]))return null;
     const identity=JSON.stringify([normal(panel.panelNumber),copy(panel)]);
     if(identities.has(identity))return null;
-    const area=cncFabricationAreaFor(panel);
-    const original=originals[0],originalArea=cncFabricationAreaFor(original);
-    if(!area||!originalArea||!singleQuantity(original)||area.areaM2!==originalArea.areaM2||normal(original.panelNumber)!==normal(panel.panelNumber)||
+    const area=cncFabricationAreaFor(panel),original=originals[0],originalArea=cncFabricationAreaFor(original);
+    if(!singleQuantity(original)||normal(original.panelNumber)!==normal(panel.panelNumber)||
       copy(original)!==copy(panel)||original.status!==panel.status||original.panelAreaScope!==panel.panelAreaScope||
       Number(original.totalPanelArea)!==total||!!original.cncUnusable!==!!panel.cncUnusable||original.cncRecutAggregate||original.cncRecutPartOf)return null;
     ids.add(panel.id);identities.add(identity);references.add(normal(panel.panelNumber));
-    sum+=area.areaM2;if(isCncUsable(panel))usable+=area.areaM2;
+    const explicit=verifiedCncPanelAreaFor(original);
+    if(explicit){anyExplicit=true;explicitSum+=explicit.areaM2;if(isCncUsable(panel))explicitUsable+=explicit.areaM2;}else allExplicit=false;
+    if(!area||!originalArea||area.areaM2!==originalArea.areaM2)allScheduled=false;
+    else{sum+=area.areaM2;if(isCncUsable(panel))usable+=area.areaM2;}
   }
+  // Separately reviewed CNC documents describe each physical record, including
+  // caps, rather than a fabricated assembly's combined area. Their full-sheet
+  // conservation and private physical bindings permit this independent path.
+  if(allExplicit)return Math.round((explicitSum+Number.EPSILON)*100)===Math.round(total*100)?explicitUsable:null;
+  if(anyExplicit||!allScheduled)return null;
   // Combined main-panel values can include components cut on another sheet.
   // Reject explicit, reviewed and server-attested links before adding areas.
   const graph=assemblyGraph??qaPanelsById(allPanels);

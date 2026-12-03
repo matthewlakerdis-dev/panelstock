@@ -4,6 +4,7 @@ import {qaRecutCandidates,selectQaRecutReplacement} from './qa-recut-selection.j
 import {cncRecutQueue,reportCncRecuts,scheduleCncRecuts,cncRecutPhoto} from './cnc-recuts.js';
 import {assertCncRecutWrite,assertCncRecutCompletions} from './cnc-recut-write-guard.js';
 import {handleFabricationDisplay,readPublicFabricationDisplay} from './fabrication-display.js';
+import {attestCncPanelAreaCorrections} from './cnc-panel-area-repair.js';
 import {attestQaAssemblyPanels,qaAssemblyRelation,assemblyCheckPlan,mainQaAssembly,isQaComponent,preserveQaAssemblyIdLinks,qaPanelsById,mainAssemblyCoverage} from './qa-assemblies.js';
 import {qaAssemblyLink} from './qa-assembly-links.js';
 import {prepareCncStickerMutation,cncStickerContext} from './cnc-sticker-review.js';
@@ -1599,7 +1600,7 @@ export class InventoryStore extends DurableObject {
   }
   readPublicCncExcelData(includeGates=false,includeFabrication=false,qaRecords,scope,includeProject=false) {
     // Project large panel records before RPC; one read supplies a complete report.
-    const panels=this.readPublicCnc();
+    const panels=attestCncPanelAreaCorrections(this,this.readPublicCnc());
     const selected=scope?panels.filter(panel=>matchesProductionAreaScope(panel.jobReference,panel.orderNumber,scope)):panels;
     const rows=buildCncExcelRows(selected.map(panel=>({...panel,panelNumber:normalizeCncInput(panel).panelNumber})),splitDateTimeForExport,panels);
     const result={rows};
