@@ -133,6 +133,15 @@ test('the normal tracker offers a separate Recuts shortcut without changing its 
  f.click('Recuts');assert.equal(opened,1);assert.equal(f.nodes().some(node=>node.props['aria-label']==='Panels needing recut'),false,'the shortcut delegates to app navigation');assert.equal(f.calls.length,0);
 });
 
+test('unusable completed attempts remain in the recut queue through replacement progress without counting as usable cuts',async()=>{
+ for(const [status,label] of [['awaiting_nesting','Awaiting nesting'],['scheduled','Scheduled for recut'],['awaiting_qa','Replacement awaiting QA']]){
+  const panels=[panel('failed','Z5W12-17',{status:'completed',completedAt:'2026-12-04T01:30:00Z',completedBy:'Cutter',cncUnusable:{requestId:'failed-request',reason:'Damaged during cutting'}}),panel('good','GOOD-SIBLING',{status:'completed'}),panel('uncut','UNCUT')],data=queue({panels,items:[request('failed-request','Z5W12-17',{status})]}),before=JSON.stringify(data),f=trackerFixture(data);await settleTracker(f);
+  assert.equal(f.words(f.button('Pending (',{prefix:true})).replace(/\s/g,''),'Pending(1)');assert.equal(f.words(f.button('Completed (',{prefix:true})).replace(/\s/g,''),'Completed(1)');f.click('Completed (',{prefix:true});f.click('Open all');
+  const rows=Array.from(f.nodes()).filter(node=>node.type==='panel-rows').flatMap(node=>Array.from(node.props.panels,panel=>panel.id));assert.deepEqual(rows,['good']);
+  f.click('Needs recut (1)');const cards=f.nodes().filter(node=>node.type==='article');assert.equal(cards.length,1);assert.match(f.words(cards[0]),/Z5W12-17/);assert.ok(f.words(cards[0]).includes(label));assert.equal(JSON.stringify(data),before,'queue display retains the failed attempt and original cutting timestamp');assert.equal(f.calls.length,0);
+ }
+});
+
 test('the app gives Tracker and Recuts distinct mounts while reusing the same recut callbacks',()=>{
  const mobile=fs.existsSync(path.join(root,'panelstock-app.modern.js')),source=fs.readFileSync(path.join(root,mobile?'panelstock-app.modern.js':'index.html'),'utf8'),start=source.indexOf('          (tab === "cnc" || tab === "cnc-recuts")'),end=source.indexOf('          tab === "cnc-settings"',start);assert.ok(start>=0&&end>start,'actual app route branch');
  const expression=source.slice(start,end).trim().replace(/,$/,''),selected=[],jsx=(type,props)=>({type,props}),navigate=value=>selected.push(value),context={isAdmin:true,can:()=>true,navigate,navigateTab:navigate,CncPage:'CNC',CncTab:'CNC',cncPanels:[],variants:[],offcuts:[],import_jsx_runtime:{jsx,jsxs:jsx}};

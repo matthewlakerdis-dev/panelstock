@@ -26,6 +26,14 @@ test('ordinary panels without caps stay ordinary main entries with no invented c
   assert.equal(record.status,'pending');assert.equal(api.cutLabel(record),'Awaiting cut');
 });
 
+test('unusable main and cap attempts retain cutting history while showing their failed current state',()=>{
+  const failed=main('failed','Z5W12-17',{cncUnusable:{requestId:'request-main'},cncReplacementId:'replacement'}),good=panel('good-cap','Z5W12-17 EP-L'),failedCap=panel('failed-cap','Z5W12-17 EP-R',{cncUnusable:{requestId:'request-cap'}}),replacement=main('replacement','REPLACEMENT-17',{cncRecutOf:'failed'}),rows=freeze([failed,good,failedCap,replacement]),before=JSON.stringify(rows),relations=[qa(failed,{qaStandaloneRequired:true,status:'approved'}),qa(replacement,{qaStandaloneRequired:true,status:'approved'})],rt=runtime(),props={panels:rows,relationItems:relations};
+  assert.equal(api.cutLabel(failed),'Unusable cut');assert.equal(api.cutLabel(failedCap),'Unusable cut');assert.equal(api.cutLabel(good),'Cut');assert.equal(api.cutLabel(replacement),'Cut');
+  const model=api.buildGroups(rows,{relationItems:relations});assert.equal(groupFor(model,'failed').qaStatus,null,'historical approval cannot look like current success');assert.equal(groupFor(model,'replacement').qaStatus,'approved');assert.equal(groupFor(model,'failed').main,failed);
+  let tree=rt.draw(props);nodes(tree).find(node=>node['aria-label']==='Show caps for Z5W12-17').onClick();tree=rt.draw(props);const failedCard=nodes(tree).find(node=>node['aria-label']==='Main panel Z5W12-17');assert.match(text(failedCard),/Sheet 8 · Unusable cut/);assert.match(text(failedCard),/Left cap · Sheet 8 · Cut/);assert.match(text(failedCard),/Right cap · Sheet 8 · Unusable cut/);assert.doesNotMatch(text(failedCard),/QA complete/);
+  assert.equal(failed.status,'completed');assert.equal(failed.completedAt,cut);assert.equal(good.status,'completed');assert.equal(JSON.stringify(rows),before);
+});
+
 test('literal project and order scopes prevent identical names on other jobs or orders from linking',()=>{
   const rows=[main(),cap('own','L'),main('other-project','Z5W5-8a',{jobReference:'Other project'}),cap('other-cap','R',{jobReference:'Other project'}),cap('different-order','B',{orderNumber:'ORDER BATCH 2'}),cap('same-normal-scope','T',{jobReference:' 141  Queen Street Mall ',orderNumber:' batch 2 '})];
   const model=api.buildGroups(rows);
