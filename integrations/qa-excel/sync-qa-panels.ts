@@ -50,7 +50,8 @@ const QA_NAME_PREFIX = '_PS_QA_';
 const QA_APPROVED = QA_NAME_PREFIX + 'Approved';
 const QA_PANEL_IDS = QA_NAME_PREFIX + 'PanelIDs';
 const QA_BLOCKED = QA_NAME_PREFIX + 'Blocked';
-const QA_PURPLE = '#7030A0';
+const QA_FILL = '#FFA500';
+const QA_FONT = '#000000';
 
 function normalized(value: string): string {
   return String(value).replace(/\u00a0/g, ' ').trim().replace(/\s+/g, ' ').toUpperCase();
@@ -209,7 +210,9 @@ function main(workbook: ExcelScript.Workbook, qaJson: string, expectedProject: s
   const namedItems = workbook.getNames();
   const namesPresent = [QA_APPROVED, QA_PANEL_IDS, QA_BLOCKED].every(name => namedItems.some(item => item.getName() === name && item.getComment() === QA_MARKER));
   const rulesPresent = formats.length === plans.length && plans.every(plan => formats.some(entry => entry.sheetName === plan.sheetName &&
-    entry.format.getCustom().getRule().getFormula() === formula(plan.anchor) && canonicalAddresses(entry.format.getRanges().getAddress()) === canonicalAddresses(plan.address)));
+    entry.format.getCustom().getRule().getFormula() === formula(plan.anchor) && canonicalAddresses(entry.format.getRanges().getAddress()) === canonicalAddresses(plan.address) &&
+    [QA_FILL, QA_FILL.slice(1), 'ORANGE'].includes(String(entry.format.getCustom().getFormat().getFill().getColor()).trim().toUpperCase()) &&
+    [QA_FONT, QA_FONT.slice(1), 'BLACK'].includes(String(entry.format.getCustom().getFormat().getFont().getColor()).trim().toUpperCase())));
   const result: SyncResult = { project: expectedProject, changed: false, panelCount: panelIds.size,
     matchedPanelCount: matchedIds.length, approvedPanelCount: approvedIds.length,
     unknownFeedPanelCount: feedById.size - matchedIds.length, generatedAt: feed.generatedAt };
@@ -240,8 +243,8 @@ function main(workbook: ExcelScript.Workbook, qaJson: string, expectedProject: s
     const format = plan.sheet.getRange(plan.anchor).addConditionalFormat(ExcelScript.ConditionalFormatType.custom);
     format.setRanges(plan.sheet.getRanges(plan.address));
     format.getCustom().getRule().setFormula(formula(plan.anchor));
-    format.getCustom().getFormat().getFill().setColor(QA_PURPLE);
-    format.getCustom().getFormat().getFont().setColor('#FFFFFF');
+    format.getCustom().getFormat().getFill().setColor(QA_FILL);
+    format.getCustom().getFormat().getFont().setColor(QA_FONT);
     format.setStopIfTrue(true);
   }
   if (approvedIds.length) {

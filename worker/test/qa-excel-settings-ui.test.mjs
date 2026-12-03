@@ -32,7 +32,7 @@ function save(h){nodes(h.render()).find(node=>node.tag==='form').props.onSubmit(
 
 test('mobile spreadsheet sync loads project-specific settings and never presents a saved connection as active cloud sync',async()=>{
  const h=harness();await h.mount();assert.equal(h.calls[0].url,'https://worker.test/qa/excel/settings');choose(h,'Project A');
- let tree=h.render();assert.equal(nodes(tree).find(node=>node.tag==='input'&&node.props.type==='url').props.value,workbook);assert.equal(button(tree,'Download cloud setup').props.disabled,false);assert.match(text(tree),/Cloud setup is required in Microsoft Power Automate/);assert.match(text(tree),/purple/);assert.doesNotMatch(text(tree),/private-project-key/);
+ let tree=h.render();assert.equal(nodes(tree).find(node=>node.tag==='input'&&node.props.type==='url').props.value,workbook);assert.equal(button(tree,'Download cloud setup').props.disabled,false);assert.match(text(tree),/Cloud setup is required in Microsoft Power Automate/);assert.match(text(tree),/orange/);assert.doesNotMatch(text(tree),/private-project-key/);
  choose(h,'Project B');tree=h.render();assert.equal(nodes(tree).find(node=>node.tag==='input'&&node.props.type==='url').props.value,'');assert.equal(button(tree,'Download cloud setup').props.disabled,true);h.unmount();
 });
 
