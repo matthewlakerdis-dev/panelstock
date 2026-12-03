@@ -23,7 +23,7 @@ Use a Microsoft 365 business account with Office Scripts and Power Automate acce
    base64ToString(body('Read_QA_feed')?['$content'])
    ```
 
-   Set **expectedProject** to the exact PanelStock project name from step 1. Enable **Secure inputs** for this action. The script's counts/result can remain visible in run history for verification.
+   Set **expectedProject** to the exact PanelStock project name from step 1. Enable **Secure inputs** for this action. Set its **Retry policy** to **None** so a timeout is reported promptly; the next five-minute scheduled run downloads a fresh snapshot and tries again. The script's counts/result can remain visible in run history for verification.
 9. Save the flow. Run the first test against a copy of the workbook and verify a known approved panel, a pending panel and a failed/reset panel against PanelStock. Check the script result and the existing manual status colours. Then select the project workbook as the flow's target and enable the schedule.
 
 A separate flow uses each project's feed URL, cache path, expected project and selected workbook. The same saved script and Microsoft connections can be reused where the account has access. If a workbook is moved to another document library or replaced by a different file, update the flow's selected workbook. Each project can have a different folder or SharePoint site.
@@ -33,6 +33,7 @@ A separate flow uses each project's feed URL, cache path, expected project and s
 - The schedule polls for current QA status every five minutes. A failure in either feed action stops the run before the workbook action. The next scheduled run tries again.
 - The Office Script validates the snapshot and workbook mapping before updating its own QA formatting. A wrong project or invalid snapshot fails the run.
 - Review failed runs in Power Automate. A locked or unavailable workbook must be allowed to retry after the conflicting edit finishes. Microsoft advises avoiding simultaneous writes to one workbook from different clients.
+- A single synchronous Office Script call has a 120-second timeout. A much longer action duration may include waits between connector retries. If a test stalls, cancel it, pause the schedule, check the action's latest error, and confirm **Run script → Settings → Retry policy → None** before another test. Close Excel editing sessions before testing the workbook copy. The script caches worksheet data outside panel loops and explicitly recalculates only its QA helper cells.
 - The cache file contains project panel IDs and QA status. Restrict its folder to the flow account and authorised project staff. The private feed URL is a read-only credential and should stay in the secured flow configuration.
 - Access to the SharePoint file alone does not create or enable a Power Automate flow. Microsoft connections, the saved script and a successful tenant test are required for activation.
 

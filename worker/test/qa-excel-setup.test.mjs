@@ -45,6 +45,7 @@ test('cloud flow reference uses successful feed reads, serial runs and secured c
  assert.equal(actions.Download_QA_feed.inputs.host.operationId,'CopyFile');
  assert.equal(actions.Read_QA_feed.inputs.host.operationId,'GetFileContentByPath');
  assert.equal(actions.Colour_QA_panel_IDs.inputs.host.operationId,'RunScriptProd');
+ assert.deepEqual(actions.Colour_QA_panel_IDs.inputs.retryPolicy,{type:'none'});
  assert.deepEqual(actions.Read_QA_feed.runAfter,{Download_QA_feed:['Succeeded']});
  assert.deepEqual(actions.Colour_QA_panel_IDs.runAfter,{Read_QA_feed:['Succeeded']});
  assert.equal(actions.Colour_QA_panel_IDs.inputs.parameters['ScriptParameters/qaJson'],"@base64ToString(body('Read_QA_feed')?['$content'])");
