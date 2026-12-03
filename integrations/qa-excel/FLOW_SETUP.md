@@ -36,6 +36,12 @@ A separate flow uses each project's feed URL, cache path, expected project and s
 - The cache file contains project panel IDs and QA status. Restrict its folder to the flow account and authorised project staff. The private feed URL is a read-only credential and should stay in the secured flow configuration.
 - Access to the SharePoint file alone does not create or enable a Power Automate flow. Microsoft connections, the saved script and a successful tenant test are required for activation.
 
+## Updating the saved script
+
+Downloading a newer PanelStock setup does not replace the script already saved in Microsoft. Open **PanelStock QA colours** in Excel's **Automate** editor, replace its entire code with the latest `sync-qa-panels.ts`, and save the existing script. Its `qaJson` and `expectedProject` parameters remain the same, so the flow can continue selecting that script. Test the updated script against the workbook copy before using the live workbook.
+
+If a flow reports **Aliasing or assignment of Office Scripts APIs is not allowed**, update the saved script using the latest setup. The corrected version keeps Excel API objects out of its plain planning records. Local API/type and regression checks do not replace a successful run in Microsoft.
+
 ## Microsoft references
 
 - [Macro-enabled workbooks in Power Automate](https://learn.microsoft.com/en-us/office/dev/scripts/develop/macros-power-automate)
