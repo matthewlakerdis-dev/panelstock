@@ -47,3 +47,19 @@ test('a current main assembly inspection prevents undoing its covered component 
 test('components linked to a failed main need explicit association to its real approved replacement',()=>{
  const store=fixture([component(),main(),panel('replacement')]);qaAssemblyLink(store,saveBody(store),admin);store.docs['qa-checks']=[{id:'main',kind:'panel',status:'replaced',replacementId:'replacement'},{id:'replacement',kind:'panel',status:'approved',latest:{id:'replacement-qa',status:'approved',checkedAt:'2026-11-21T10:00:00Z'}}];let rows=store.read('app:cncPanels'),byId=new Map(rows.map(row=>[row.id,row])),qa=new Map(store.docs['qa-checks'].map(row=>[row.id,row])),old=panelQaResolution(byId.get('main'),qa.get('main'),byId,qa);assert.equal(old.qaResolved,false);assert.match(old.qaBlocker,/Associate.*replacement/);const command=saveBody(store,'legacy','replacement',{mutationId:'replacement-cap-link-0001'});qaAssemblyLink(store,command,admin);rows=store.read('app:cncPanels');byId=new Map(rows.map(row=>[row.id,row]));assert.equal(panelQaResolution(byId.get('main'),qa.get('main'),byId,qa).qaResolved,true);assert.equal(panelQaResolution(byId.get('legacy'),null,byId,qa).qaResolved,true);
 });
+
+
+test('component list reads only one literal order and returns bounded CNC identities without loading QA evidence',()=>{
+ const store=fixture([panel('cap',{panelNumber:'P-1 EP-L',orderNumber:'007'}),panel('main',{panelNumber:'P-1',orderNumber:'007'}),panel('pending',{status:'pending',orderNumber:'007'}),panel('other-literal',{orderNumber:'7'}),panel('foreign',{jobReference:'Elsewhere',orderNumber:'007'})]),before=structuredClone(store.docs),read=store.read;
+ store.read=(key,fallback)=>{assert.ok(!['qa-checks','qa-dispatches','orders'].includes(key),'component list must not build the full QA queue');return read(key,fallback);};
+ const result=qaAssemblyLink(store,{action:'list',project:'  QUEEN   ST ',orderNumber:'007'},admin);
+ assert.deepEqual(result.items.map(item=>item.id),['cap','main']);assert.equal(result.items[0].qaAssembly.mainPanelId,'main');assert.equal(result.items[0].qaStandaloneRequired,false);assert.equal(result.items[1].qaAssembly.caps[0].id,'cap');assert.ok(result.items.every(item=>!('history' in item)&&!('latest' in item)&&!('panelArea' in item)));
+ assert.deepEqual(store.docs,before);assert.equal(store.writes.length,0);assert.equal(store.audits.length,0);assert.equal(store.broadcasts.length,0);
+});
+test('component list preserves reviewed bare links and rejects unauthorized, malformed and duplicate-identity reads',()=>{
+ const store=fixture();qaAssemblyLink(store,saveBody(store),admin);const result=qaAssemblyLink(store,{action:'list',project:'Queen St',orderNumber:'BATCH 3'},admin);assert.equal(result.items.find(item=>item.id==='legacy').qaAssembly.mainPanelId,'main');assert.equal(result.items.find(item=>item.id==='main').qaAssembly.role,'main');
+ const body={action:'list',project:'Queen St',orderNumber:'BATCH 3'};
+ assert.throws(()=>qaAssemblyLink(store,body,{username:'QA',tasks:{'factory.qa':true}}),error=>error.status===403);
+ for(const patch of [{project:''},{orderNumber:'\u0000'},{extra:true}])assert.throws(()=>qaAssemblyLink(store,{...body,...patch},admin));
+ const duplicate=fixture([component(),{...main(),id:'legacy'}]);assert.throws(()=>qaAssemblyLink(duplicate,body,admin),error=>error.status===409);
+});
