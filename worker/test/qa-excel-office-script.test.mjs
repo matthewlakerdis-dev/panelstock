@@ -3,9 +3,31 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {transformSync} from 'esbuild';
+import {parse} from 'acorn';
 
 const source=fs.readFileSync(new URL('../../integrations/qa-excel/sync-qa-panels.ts',import.meta.url),'utf8');
-const compiled=transformSync(source,{loader:'ts',target:'es2020'}).code;
+function guardOfficeDataObject(value){
+ const seen=new Set();
+ function visit(item){
+  if(item instanceof Sheet||item instanceof Range||item instanceof Format||item instanceof Workbook)
+   throw Error('Office Scripts API handles cannot be stored in plain data objects.');
+  if(!item||typeof item!=='object'||seen.has(item))return;
+  seen.add(item);for(const child of Object.values(item))visit(child);
+ }
+ visit(value);return value;
+}
+function instrumentOfficeObjects(code){
+ const edits=[];
+ function visit(node){
+  if(!node||typeof node!=='object'||typeof node.type!=='string')return;
+  if(node.type==='ObjectExpression')edits.push([node.start,'__officeDataObject('],[node.end,')']);
+  for(const value of Object.values(node)){if(Array.isArray(value))value.forEach(visit);else visit(value);}
+ }
+ visit(parse(code,{ecmaVersion:2020}));
+ for(const [offset,text]of edits.sort((a,b)=>b[0]-a[0]))code=code.slice(0,offset)+text+code.slice(offset);
+ return code;
+}
+const compiled=instrumentOfficeObjects(transformSync(source,{loader:'ts',target:'es2020'}).code);
 const marker='PanelStock QA colours v1',qaSheetName='_PS QA Sync',now=Date.parse('2026-12-03T01:00:00Z');
 const plain=value=>JSON.parse(JSON.stringify(value));
 const letters=column=>{let value='';for(let next=column+1;next;next=Math.floor((next-1)/26))value=String.fromCharCode(65+(next-1)%26)+value;return value;};
@@ -60,7 +82,7 @@ function fixture(ids=['P-1','P-2']){
  for(const [index,id]of ids.entries()){panels.put(`A${index+4}`,id);const cell=`F${index+20}`;elevation.put(cell,id);for(const [column,value]of [elevation.name,id,cell,index+4].entries())mapping.put(`${letters(column)}${index+2}`,value);}
  panels.formats.push(new Format(panels,'custom',`A4:P${ids.length+3}`,'=$M4<>""'));
  elevation.manualFills.set('F20','#C6EFCE');
- const context={ExcelScript:{ConditionalFormatType:{custom:'custom'},ClearApplyTo:{contents:'contents'},SheetVisibility:{veryHidden:'veryHidden'},CalculationType:{recalculate:'recalculate'}},console,Date:class extends Date{static now(){return now;}}};
+ const context={__officeDataObject:guardOfficeDataObject,ExcelScript:{ConditionalFormatType:{custom:'custom'},ClearApplyTo:{contents:'contents'},SheetVisibility:{veryHidden:'veryHidden'},CalculationType:{recalculate:'recalculate'}},console,Date:class extends Date{static now(){return now;}}};
  vm.createContext(context);vm.runInContext(compiled+';globalThis.run=main;',context);
  return {workbook,panels,mapping,elevation,run:(data,project='Example Project')=>context.run(workbook,typeof data==='string'?data:JSON.stringify(data),project)};
 }
@@ -68,6 +90,15 @@ const row=(panelId,qaApproved=true,extra={})=>({panelId,qaApproved,status:qaAppr
 const feed=(rows=[row('P-1'),row('P-2',false)],extra={})=>({schemaVersion:1,project:'Example Project',generatedAt:new Date(now).toISOString(),revision:'a'.repeat(64),rows,...extra});
 const values=(sheet,address)=>sheet.getRange(address).getTexts();
 const businessSnapshot=h=>plain([h.panels,h.mapping,h.elevation].map(sheet=>({name:sheet.name,cells:[...sheet.cells],manualFills:[...sheet.manualFills]})));
+
+test('Office Script harness rejects API handles in data objects before they escape',()=>{
+ const {workbook}=fixture(),context={workbook,__officeDataObject:guardOfficeDataObject};
+ for(const probe of ['({sheet:workbook.getWorksheet("PANELS")})','({range:workbook.getWorksheet("PANELS").getRange("A4")})',
+  '({format:workbook.getWorksheet("PANELS").getUsedRange().getConditionalFormats()[0]})','({nested:[{book:workbook}]})'])
+  assert.throws(()=>vm.runInNewContext(instrumentOfficeObjects(probe),context),/Office Scripts API handles/);
+ const metadata=vm.runInNewContext(instrumentOfficeObjects('({sheetName:workbook.getWorksheet("PANELS").getName(),values:[["P-1",1,true]]})'),context);
+ assert.deepEqual(plain(metadata),{sheetName:'PANELS',values:[['P-1',1,true]]});
+});
 
 test('Office Script installs only owned QA overlays and gives existing site-status columns priority',()=>{
  const h=fixture(),before=businessSnapshot(h),userRule=h.panels.formats[0];

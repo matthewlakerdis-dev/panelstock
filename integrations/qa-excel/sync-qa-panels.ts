@@ -2,6 +2,7 @@
  * PanelStock factory QA colours for a Panel Tracker workbook.
  * Power Automate supplies the project-scoped JSON as a string. This script
  * uses conditional formatting so the workbook's VBA status fills stay intact.
+ * Updated 2026-12-03: keep Excel API objects out of plain planning records.
  */
 interface QaRow {
   panelId: string;
@@ -17,22 +18,27 @@ interface QaFeed {
   rows: QaRow[];
 }
 interface Grid {
-  sheet: ExcelScript.Worksheet;
   row: number;
   column: number;
   texts: string[][];
 }
 interface Label {
-  sheet: ExcelScript.Worksheet;
+  sheetName: string;
   address: string;
   panelId: string;
   panelRow: number;
 }
 interface RulePlan {
-  sheet: ExcelScript.Worksheet;
   sheetName: string;
   address: string;
   anchor: string;
+}
+interface RuleState {
+  sheetName: string;
+  address: string;
+  formula: string;
+  fill: string;
+  font: string;
 }
 interface SyncResult {
   project: string;
@@ -62,7 +68,7 @@ function requireValue(condition: boolean, message: string): asserts condition {
 function readGrid(sheet: ExcelScript.Worksheet): Grid {
   const range = sheet.getUsedRange(true);
   requireValue(!!range, 'A required tracker sheet is empty: ' + sheet.getName());
-  return { sheet, row: range.getRowIndex(), column: range.getColumnIndex(), texts: range.getTexts() };
+  return { row: range.getRowIndex(), column: range.getColumnIndex(), texts: range.getTexts() };
 }
 function at(grid: Grid, row: number, column: number): string {
   return grid.texts[row - grid.row]?.[column - grid.column] || '';
@@ -162,20 +168,22 @@ function main(workbook: ExcelScript.Workbook, qaJson: string, expectedProject: s
     requireValue(!!sheetName && !!id && Number.isInteger(panelRow) && panelRow >= 4 && normalized(at(panels, panelRow - 1, 0)) === id,
       'PANEL MAP has a panel ID or row that does not match PANELS.');
     const sheet = workbook.getWorksheet(sheetName);
-    requireValue(!!sheet && sheet !== panelsSheet && sheet !== mapSheet && sheet.getName() !== QA_SHEET, 'PANEL MAP names an unavailable elevation sheet.');
+    requireValue(!!sheet, 'PANEL MAP names an unavailable elevation sheet.');
+    const actualSheetName = sheet.getName();
+    requireValue(!['PANELS', 'PANEL MAP', QA_SHEET].includes(actualSheetName), 'PANEL MAP names an unavailable elevation sheet.');
     const position = cellPosition(address);
-    if (!grids.has(sheetName)) grids.set(sheetName, readGrid(sheet));
-    requireValue(normalized(at(grids.get(sheetName), position.row, position.column)) === id,
+    if (!grids.has(actualSheetName)) grids.set(actualSheetName, readGrid(sheet));
+    requireValue(normalized(at(grids.get(actualSheetName), position.row, position.column)) === id,
       'PANEL MAP label ' + sheetName + '!' + address + ' does not match its panel ID.');
-    const key = sheetName + '!' + address, previous = usedLabels.get(key);
+    const key = actualSheetName + '!' + address, previous = usedLabels.get(key);
     requireValue(!previous || previous === id, 'PANEL MAP assigns two panel IDs to one label.');
-    if (!previous) { usedLabels.set(key, id); labels.push({ sheet, address, panelId: id, panelRow }); }
+    if (!previous) { usedLabels.set(key, id); labels.push({ sheetName: actualSheetName, address, panelId: id, panelRow }); }
   }
   requireValue(labels.length > 0, 'PANEL MAP has no mapped elevation labels.');
   const matchedIds = [...panelIds].filter(id => feedById.has(id));
   requireValue(feed.rows.length === 0 || matchedIds.length > 0, 'No QA panel IDs match this workbook. Check the selected project and file.');
   const approvedIds = matchedIds.filter(id => feedById.get(id).qaApproved).sort();
-  const mapSignature = signature(JSON.stringify({ panelRows, labels: labels.map(label => [label.sheet.getName(), label.address, label.panelId, label.panelRow]) }));
+  const mapSignature = signature(JSON.stringify({ panelRows, labels: labels.map(label => [label.sheetName, label.address, label.panelId, label.panelRow]) }));
 
   let qaSheet = workbook.getWorksheet(QA_SHEET);
   const previousMetadata = qaSheet?.getRange('A1:A5').getTexts().map(row => row[0]) || [];
@@ -193,26 +201,35 @@ function main(workbook: ExcelScript.Workbook, qaJson: string, expectedProject: s
 
   const plans: RulePlan[] = [];
   const lastPanelRow = panelRows.reduce((last, item) => Math.max(last, item.row), 4);
-  plans.push({ sheet: panelsSheet, sheetName: panelsSheet.getName(), address: 'A4:A' + lastPanelRow, anchor: 'A4' });
-  for (const [name, grid] of grids) {
-    const addresses = labels.filter(label => label.sheet.getName() === name).map(label => label.address);
+  plans.push({ sheetName: panelsSheet.getName(), address: 'A4:A' + lastPanelRow, anchor: 'A4' });
+  // Keep planning data plain. Office Scripts cannot alias Excel API objects
+  // through custom object properties; resolve each worksheet at the API call.
+  for (const name of grids.keys()) {
+    const addresses = labels.filter(label => label.sheetName === name).map(label => label.address);
     addresses.sort((left, right) => { const a = cellPosition(left), b = cellPosition(right); return a.row - b.row || a.column - b.column; });
     let chunk: string[] = [], size = 0;
     for (const address of addresses) {
       if (size + address.length + 1 > 7000 && chunk.length) {
-        plans.push({ sheet: grid.sheet, sheetName: name, address: chunk.join(','), anchor: chunk[0] });chunk = [];size = 0;
+        plans.push({ sheetName: name, address: chunk.join(','), anchor: chunk[0] });chunk = [];size = 0;
       }
       chunk.push(address);size += address.length + 1;
     }
-    if (chunk.length) plans.push({ sheet: grid.sheet, sheetName: name, address: chunk.join(','), anchor: chunk[0] });
+    if (chunk.length) plans.push({ sheetName: name, address: chunk.join(','), anchor: chunk[0] });
   }
-  const formats = workbook.getWorksheets().flatMap(sheet => ownedFormats(sheet).map(format => ({ sheetName: sheet.getName(), format })));
+  const formats: RuleState[] = [];
+  for (const sheet of workbook.getWorksheets()) {
+    for (const format of ownedFormats(sheet)) {
+      formats.push({ sheetName: sheet.getName(), address: format.getRanges().getAddress(),
+        formula: format.getCustom().getRule().getFormula(), fill: format.getCustom().getFormat().getFill().getColor(),
+        font: format.getCustom().getFormat().getFont().getColor() });
+    }
+  }
   const namedItems = workbook.getNames();
   const namesPresent = [QA_APPROVED, QA_PANEL_IDS, QA_BLOCKED].every(name => namedItems.some(item => item.getName() === name && item.getComment() === QA_MARKER));
   const rulesPresent = formats.length === plans.length && plans.every(plan => formats.some(entry => entry.sheetName === plan.sheetName &&
-    entry.format.getCustom().getRule().getFormula() === formula(plan.anchor) && canonicalAddresses(entry.format.getRanges().getAddress()) === canonicalAddresses(plan.address) &&
-    [QA_FILL, QA_FILL.slice(1), 'ORANGE'].includes(String(entry.format.getCustom().getFormat().getFill().getColor()).trim().toUpperCase()) &&
-    [QA_FONT, QA_FONT.slice(1), 'BLACK'].includes(String(entry.format.getCustom().getFormat().getFont().getColor()).trim().toUpperCase())));
+    entry.formula === formula(plan.anchor) && canonicalAddresses(entry.address) === canonicalAddresses(plan.address) &&
+    [QA_FILL, QA_FILL.slice(1), 'ORANGE'].includes(String(entry.fill).trim().toUpperCase()) &&
+    [QA_FONT, QA_FONT.slice(1), 'BLACK'].includes(String(entry.font).trim().toUpperCase())));
   const result: SyncResult = { project: expectedProject, changed: false, panelCount: panelIds.size,
     matchedPanelCount: matchedIds.length, approvedPanelCount: approvedIds.length,
     unknownFeedPanelCount: feedById.size - matchedIds.length, generatedAt: feed.generatedAt };
@@ -238,10 +255,13 @@ function main(workbook: ExcelScript.Workbook, qaJson: string, expectedProject: s
   setName(workbook, QA_APPROVED, qaSheet.getRange('F7:F' + Math.max(7, approvedIds.length + 6)));
   setName(workbook, QA_PANEL_IDS, qaSheet.getRange('H7:H' + (helperRows.length + 6)));
   setName(workbook, QA_BLOCKED, qaSheet.getRange('I7:I' + (helperRows.length + 6)));
-  for (const entry of formats) entry.format.delete();
+  for (const sheet of workbook.getWorksheets()) {
+    for (const format of ownedFormats(sheet)) format.delete();
+  }
   for (const plan of plans) {
-    const format = plan.sheet.getRange(plan.anchor).addConditionalFormat(ExcelScript.ConditionalFormatType.custom);
-    format.setRanges(plan.sheet.getRanges(plan.address));
+    const targetSheet = workbook.getWorksheet(plan.sheetName);
+    const format = targetSheet.getRange(plan.anchor).addConditionalFormat(ExcelScript.ConditionalFormatType.custom);
+    format.setRanges(targetSheet.getRanges(plan.address));
     format.getCustom().getRule().setFormula(formula(plan.anchor));
     format.getCustom().getFormat().getFill().setColor(QA_FILL);
     format.getCustom().getFormat().getFont().setColor(QA_FONT);
