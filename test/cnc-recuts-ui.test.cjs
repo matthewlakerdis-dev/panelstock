@@ -84,14 +84,71 @@ test('desktop and mobile ship the same recut components',()=>{
  const other=path.join(root,'..',path.basename(root)==='mobile'?'desktop':'mobile','cnc-recuts.js');if(fs.existsSync(other))assert.equal(fs.readFileSync(path.join(root,'cnc-recuts.js'),'utf8'),fs.readFileSync(other,'utf8'));
 });
 
-test('the actual tracker opens reporting within its sheet and uploads recuts from the existing status filter',async()=>{
- const panels=[panel('one','A-1'),panel('two','A-2')],data=queue({panels,items:[request('request-one','A-1')]});
+function trackerFixture(data,{panels=data.panels,isAdmin=false,...pageProps}={}){
  let existing=fs.readFileSync(path.join(root,'test/cnc-collapse-all.test.cjs'),'utf8');
- existing=existing.replace('context.globalThis=context;','context.globalThis=context;context.PanelStockCncRecuts=recutApi;context.CncPdfImport=props=>jsx("stub-CncPdfImport",props);').replace('const props={cncPanels:panels,variants:[],offcuts:[],isAdmin,','const props={cncPanels:panels,variants:[],offcuts:[],isAdmin,onRecutRequest:recutRequest,');
+ existing=existing.replace('function fixture({panels=sample(),isAdmin=false}={}){','function fixture({panels=sample(),isAdmin=false,pageProps={}}={}){')
+  .replace('context.globalThis=context;','context.globalThis=context;context.PanelStockCncRecuts=recutApi;context.CncPdfImport=props=>jsx("stub-CncPdfImport",props);context.PageHeading=props=>jsx("stub-PageHeading",{...props,children:[props.children,props.action]});context.SectionTitle=props=>jsx("stub-SectionTitle",{...props,children:[props.children,props.action]});')
+  .replace('const props={cncPanels:panels,variants:[],offcuts:[],isAdmin,','const props={cncPanels:panels,variants:[],offcuts:[],isAdmin,...pageProps,onRecutRequest:recutRequest,');
  const {fixture}=vm.runInNewContext(existing+'\n;({fixture})',{require:name=>name==='node:test'?{test(){}}:require(name),__dirname,console,recutApi:api,recutRequest:async()=>data});
- const f=fixture({panels,isAdmin:true});for(let i=0;i<4;i++){await Promise.resolve();f.settle();}
+ return fixture({panels,isAdmin,pageProps});
+}
+async function settleTracker(f){for(let i=0;i<4;i++){await Promise.resolve();f.settle();}}
+
+test('the actual tracker opens reporting within its sheet and uploads recuts from the existing status filter',async()=>{
+ const panels=[panel('one','A-1'),panel('two','A-2')],data=queue({panels,items:[request('request-one','A-1')]}),f=trackerFixture(data,{panels,isAdmin:true});await settleTracker(f);
  f.click('Open all');f.click('Report unusable panels');for(let i=0;i<4;i++){await Promise.resolve();f.settle();}
  assert.ok(f.nodes().some(node=>node.props.role==='dialog'),'report is a dialog over the tracker');assert.ok(f.nodes().some(node=>node.props['aria-label']==='Recut A-1'));assert.ok(f.nodes().some(node=>node.props['aria-label']==='Recut A-2'),'sheet report includes every part');
  f.click('Close unusable panel report');f.click('Needs recut (1)');assert.ok(f.nodes().some(node=>node.props['aria-label']==='Panels needing recut'));assert.ok(f.nodes().some(node=>node.type==='input'&&String(node.props.placeholder||'').startsWith('Search order')),'existing tracker search stays visible');
  f.nodes().find(node=>node.props['aria-label']==='Select recut A-1').props.onChange({target:{checked:true}});f.settle();f.click('Upload recut CNC PDF (1)');const importer=f.nodes().find(node=>node.type==='stub-CncPdfImport');assert.ok(importer);assert.deepEqual(Array.from(importer.props.recutContext.requestIds),['request-one']);assert.equal(importer.props.recutContext.revision,4);
+});
+
+test('the separate Recuts page opens the queue directly for CNC operators and administrators',async()=>{
+ const data=queue({items:[request('a','A-1'),request('b','B-1',{project:'Project B',orderNumber:'26'})]}),before=JSON.stringify(data);
+ for(const isAdmin of [false,true]){
+  let backs=0;const f=trackerFixture(data,{isAdmin,recutOnly:true,onBackToTracker:()=>backs++});await settleTracker(f);
+  assert.ok(f.nodes().some(node=>node.props.title==='CNC Recuts'),'dedicated page heading');
+  assert.ok(f.nodes().some(node=>node.props['aria-label']==='Panels needing recut'),'queue is visible without choosing a filter');
+  for(const label of ['Pending (','Completed (','Open all','Collapse all','Schedule panel'])assert.equal(f.nodes().some(node=>node.type==='button'&&f.words(node).trim().startsWith(label)),false,label+' belongs to the tracker');
+  assert.equal(f.nodes().some(node=>node.props['aria-label']==='CNC tracker list controls'),false);
+  assert.equal(f.nodes().some(node=>node.type==='button'&&f.words(node).trim()==='Upload recut CNC PDF'),isAdmin,'only administrators can schedule replacement sheets');
+  const search=f.nodes().find(node=>node.type==='input'&&node.props.placeholder==='Search recuts by panel, order or project');assert.ok(search,'dedicated queue search');search.props.onChange({target:{value:'Project B'}});f.settle();
+  const cards=f.nodes().filter(node=>node.type==='article');assert.equal(cards.length,1);assert.match(f.words(cards[0]),/B-1/);assert.doesNotMatch(f.words(cards[0]),/A-1/);
+  f.click('Back to CNC tracker');assert.equal(backs,1);assert.equal(f.calls.length,0,'navigation and search never mutate cutting records');
+ }
+ assert.equal(JSON.stringify(data),before);
+});
+
+test('the separate Recuts page uses the existing replacement importer and returns to its queue on close',async()=>{
+ const data=queue({items:[request('a','A-1')]}),f=trackerFixture(data,{isAdmin:true,recutOnly:true,onBackToTracker(){}});await settleTracker(f);
+ f.nodes().find(node=>node.props['aria-label']==='Select recut A-1').props.onChange({target:{checked:true}});f.settle();f.click('Upload recut CNC PDF (1)');
+ const importer=f.nodes().find(node=>node.type==='stub-CncPdfImport');assert.ok(importer,'importer must take precedence over the dedicated queue return');assert.equal(f.nodes().some(node=>node.props['aria-label']==='Panels needing recut'),false);
+ assert.deepEqual(Array.from(importer.props.recutContext.requestIds),['a']);assert.equal(importer.props.recutContext.revision,4);assert.equal(importer.props.recutContext.restoreEpoch,2);assert.equal(importer.props.onSave,f.props.onAddPanelsBulk);assert.equal(typeof importer.props.onRefreshRecutContext,'function');
+ const context=importer.props.recutContext;f.settle();assert.equal(f.nodes().find(node=>node.type==='stub-CncPdfImport').props.recutContext,context,'rerenders retain the exact retry context');
+ importer.props.onClose();f.settle();assert.ok(f.nodes().some(node=>node.props.title==='CNC Recuts'));assert.ok(f.nodes().some(node=>node.props['aria-label']==='Panels needing recut'));assert.equal(f.nodes().some(node=>node.type==='stub-CncPdfImport'),false);assert.equal(f.calls.length,0);
+});
+
+test('the normal tracker offers a separate Recuts shortcut without changing its pending view',async()=>{
+ let opened=0;const data=queue({items:[request('a','A-1')]}),f=trackerFixture(data,{onOpenRecuts:()=>opened++});await settleTracker(f);
+ assert.equal(f.words(f.button('Pending (',{prefix:true})).replace(/\s+/g,''),'Pending(2)');assert.ok(f.button('Open all'));assert.ok(f.button('Needs recut (1)'));assert.equal(f.nodes().some(node=>node.props['aria-label']==='Panels needing recut'),false);
+ f.click('Recuts');assert.equal(opened,1);assert.equal(f.nodes().some(node=>node.props['aria-label']==='Panels needing recut'),false,'the shortcut delegates to app navigation');assert.equal(f.calls.length,0);
+});
+
+test('the app gives Tracker and Recuts distinct mounts while reusing the same recut callbacks',()=>{
+ const mobile=fs.existsSync(path.join(root,'panelstock-app.modern.js')),source=fs.readFileSync(path.join(root,mobile?'panelstock-app.modern.js':'index.html'),'utf8'),start=source.indexOf('          (tab === "cnc" || tab === "cnc-recuts")'),end=source.indexOf('          tab === "cnc-settings"',start);assert.ok(start>=0&&end>start,'actual app route branch');
+ const expression=source.slice(start,end).trim().replace(/,$/,''),selected=[],jsx=(type,props)=>({type,props}),navigate=value=>selected.push(value),context={isAdmin:true,can:()=>true,navigate,navigateTab:navigate,CncPage:'CNC',CncTab:'CNC',cncPanels:[],variants:[],offcuts:[],import_jsx_runtime:{jsx,jsxs:jsx}};
+ for(const name of ['addCncPanel','editCncPanel','addCncPanelsBulk','completeCncPanel','cncRecutRequest','undoCncCutRequest','correctCncPanelIdRequest','correctCncOrderProjectRequest','reuploadCncOrderIdsRequest','resetCncOrderQaRequest','completeCncSheet','printScheduledOffcutLabels','removeCncPanel','removeCncScheduled','backfillCncDimensions'])context[name]=()=>{};
+ function route(tab){context.tab=tab;return vm.runInNewContext(expression,context);}
+ const tracker=route('cnc'),recuts=route('cnc-recuts');assert.equal(tracker.props.recutOnly,false);assert.equal(recuts.props.recutOnly,true);assert.notEqual(tracker.props.key,recuts.props.key,'changing routes resets tracker state and any open editors');assert.equal(recuts.props.onRecutRequest,tracker.props.onRecutRequest);assert.equal(recuts.props.onAddPanelsBulk,tracker.props.onAddPanelsBulk);
+ tracker.props.onOpenRecuts();recuts.props.onBackToTracker();assert.deepEqual(selected,['cnc-recuts','cnc']);assert.equal(route('profile'),false);
+});
+
+if(fs.existsSync(path.join(root,'panelstock-app.modern.js')))test('mobile Recuts stays in the CNC area with tracker permissions and a single active CNC navigation button',()=>{
+ const source=fs.readFileSync(path.join(root,'panelstock-app.modern.js'),'utf8'),tabs=source.slice(source.indexOf('  var TABS = ['),source.indexOf('  // Compact router')),icons=Object.fromEntries([...tabs.matchAll(/icon:\s*(\w+)/g)].map(match=>[match[1],'icon'])),start=source.indexOf('    const visibleTabs='),navigation=source.slice(start,source.indexOf('\n\n',start)),jsx=(type,props,key)=>({type,props,key});
+ function menu(isAdmin,taskAccess){const context={...icons,isAdmin,taskAccess};vm.runInNewContext(tabs+navigation+'\nglobalThis.menu={visibleTabs,primaryTabs,moreTabs,navigationTabs};',context);return context.menu;}
+ for(const isAdmin of [false,true]){
+  const active=menu(isAdmin,{'factory.cnc':true}),recuts=active.visibleTabs.find(item=>item.id==='cnc-recuts');assert.ok(recuts);assert.deepEqual(Array.from(recuts.tasks),['factory.cnc']);assert.equal(active.primaryTabs.some(item=>item.id==='cnc-recuts'),false,'Recuts does not add another bottom navigation button');assert.equal(active.moreTabs.some(item=>item.id==='cnc-recuts'),false,'Recuts belongs inside CNC');
+  const bottomStart=source.indexOf('  function BottomNav('),bottomEnd=source.indexOf('\n  function ',bottomStart+5),context={import_jsx_runtime:{jsx,jsxs:jsx}},selected=[];vm.runInNewContext(source.slice(bottomStart,bottomEnd)+'\nglobalThis.render=BottomNav;',context);
+  const tree=context.render({tabs:active.navigationTabs,tab:'cnc-recuts',moreIds:active.moreTabs.map(item=>item.id),setTab:value=>selected.push(value)}),buttons=tree.props.children,cnc=buttons.find(node=>node.key==='cnc');assert.ok(cnc);assert.match(cnc.props.className,/\btext-cyan-800\b/);assert.equal(buttons.filter(node=>/\btext-cyan-800\b/.test(node.props.className)).length,1);cnc.props.onClick();assert.deepEqual(selected,['cnc']);
+ }
+ const blocked=menu(false,{'factory.cnc':false});assert.equal(blocked.visibleTabs.some(item=>item.id==='cnc-recuts'||item.id==='cnc'),false);assert.ok(menu(true,{'factory.cnc':false}).visibleTabs.some(item=>item.id==='cnc-recuts'),'administrators retain CNC access');
 });
