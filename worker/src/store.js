@@ -1578,8 +1578,8 @@ export class InventoryStore extends DurableObject {
     this.ctx.storage.transactionSync(()=>{this.write('orders',orders);notifyOrderChange(this,previous,orders[index],actor);this.audit(actor.username,'order-updated',{orderId:id,orderNumber:orders[index].orderNumber,status,urgent,itemCount:items.length});if(isLegacyGateTypeCorrection(previous.orderType,chosenType))this.audit(actor.username,'order-type-changed',{orderId:id,orderNumber:orders[index].orderNumber,previousOrderType:previous.orderType,orderType:chosenType,orderTypeOther:typeOther,source:'order-edit'});});
     return ok({ok:true,order:orders[index]});
   }
-  readPublicQaExcelFeed(token){return readQaExcelFeed(this,token);}
   readPublicCnc() {return this.read('app:cncPanels',[]);}
+  readPublicQaExcelFeed(token){return readQaExcelFeed(this,token);}
   readProductionAreaOptions() {
     return productionAreaOptions(this.readPublicCnc(),this.read('orders',[]).filter(isGateOrder));
   }
