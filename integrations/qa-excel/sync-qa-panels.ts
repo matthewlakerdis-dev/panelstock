@@ -2,7 +2,7 @@
  * PanelStock factory QA colours for a Panel Tracker workbook.
  * Power Automate supplies the project-scoped JSON as a string. This script
  * uses conditional formatting so the workbook's VBA status fills stay intact.
- * Updated 2026-12-03: use explicit loops for Excel API collections.
+ * Updated 2026-12-03: use classic range-area formatting and explicit API loops.
  */
 interface QaRow {
   panelId: string;
@@ -290,8 +290,9 @@ function main(workbook: ExcelScript.Workbook, qaJson: string, expectedProject: s
   }
   for (const plan of plans) {
     const targetSheet = workbook.getWorksheet(plan.sheetName);
-    const format = targetSheet.getRange(plan.anchor).addConditionalFormat(ExcelScript.ConditionalFormatType.custom);
-    format.setRanges(targetSheet.getRanges(plan.address));
+    // Create the rule on its exact areas directly. Older Excel runtimes do
+    // not expose the newer ConditionalFormat.setRanges method.
+    const format = targetSheet.getRanges(plan.address).addConditionalFormat(ExcelScript.ConditionalFormatType.custom);
     format.getCustom().getRule().setFormula(formula(plan.anchor));
     format.getCustom().getFormat().getFill().setColor(QA_FILL);
     format.getCustom().getFormat().getFont().setColor(QA_FONT);

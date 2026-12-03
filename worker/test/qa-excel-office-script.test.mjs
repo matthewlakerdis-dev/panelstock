@@ -9,7 +9,7 @@ const source=fs.readFileSync(new URL('../../integrations/qa-excel/sync-qa-panels
 function guardOfficeDataObject(value){
  const seen=new Set();
  function visit(item){
-  if(item instanceof Sheet||item instanceof Range||item instanceof Format||item instanceof Workbook)
+  if(item instanceof Sheet||item instanceof Range||item instanceof RangeAreas||item instanceof Format||item instanceof Workbook)
    throw Error('Office Scripts API handles cannot be stored in plain data objects.');
   if(!item||typeof item!=='object'||seen.has(item))return;
   seen.add(item);for(const child of Object.values(item))visit(child);
@@ -57,12 +57,16 @@ class Range {
  getConditionalFormats(){return apiCollection(this.sheet.formats);}
  addConditionalFormat(type){if(this.sheet.book.failRuleAddOnSheet===this.sheet.name)throw Error('Synthetic Excel write interruption');const format=new Format(this.sheet,type,this.address);this.sheet.formats.unshift(format);this.sheet.book.writes.push({kind:'addConditionalFormat',sheet:this.sheet.name});return format;}
 }
+class RangeAreas {
+ constructor(sheet,address){this.sheet=sheet;this.address=address;}
+ getAddress(){return `'${this.sheet.name.replace(/'/g,"''")}'!${this.address}`;}
+ addConditionalFormat(type){return Range.prototype.addConditionalFormat.call(this,type);}
+}
 class Format {
  constructor(sheet,type,address,formula=''){this.sheet=sheet;this.type=type;this.address=address;this.formula=formula;this.fill='';this.font='';this.stop=false;}
  getType(){return this.type;}
  getCustom(){return {getRule:()=>({getFormula:()=>this.formula,setFormula:value=>{this.formula=value;}}),getFormat:()=>({getFill:()=>({getColor:()=>this.fill,setColor:value=>{this.fill=value;}}),getFont:()=>({getColor:()=>this.font,setColor:value=>{this.font=value;}})})};}
- setRanges(range){this.address=range.address;}
- getRanges(){return {getAddress:()=>`'${this.sheet.name}'!${this.address}`};}
+ getRanges(){return new RangeAreas(this.sheet,this.address);}
  setStopIfTrue(value){this.stop=value;}
  delete(){this.sheet.formats=this.sheet.formats.filter(value=>value!==this);this.sheet.book.writes.push({kind:'deleteConditionalFormat',sheet:this.sheet.name});}
 }
@@ -71,7 +75,7 @@ class Sheet {
  put(address,value){const [row,column]=position(address);this.cells.set(`${row}:${column}`,value);return this;}
  getName(){this.book.reads.worksheetNames++;return this.name;}
  getRange(address){return new Range(this,address);}
- getRanges(address){return {address};}
+ getRanges(address){return new RangeAreas(this,address);}
  getUsedRange(){const used=[...this.cells].filter(([,value])=>value!==''&&value!==null&&value!==undefined);if(!used.length)return undefined;const coordinates=used.map(([key])=>key.split(':').map(Number));const top=Math.min(...coordinates.map(([row])=>row)),bottom=Math.max(...coordinates.map(([row])=>row)),left=Math.min(...coordinates.map(([,column])=>column)),right=Math.max(...coordinates.map(([,column])=>column));return this.getRange(`${letters(left)}${top+1}:${letters(right)}${bottom+1}`);}
  setVisibility(value){this.visibility=value;this.book.writes.push({kind:'visibility',sheet:this.name,value});}
 }
@@ -107,10 +111,12 @@ const businessSnapshot=h=>plain([h.panels,h.mapping,h.elevation].map(sheet=>({na
 test('Office Script harness rejects API handles in data objects before they escape',()=>{
  const {workbook}=fixture(),context={workbook,__officeDataObject:guardOfficeDataObject};
  for(const probe of ['({sheet:workbook.getWorksheet("PANELS")})','({range:workbook.getWorksheet("PANELS").getRange("A4")})',
+  '({areas:workbook.getWorksheet("PANELS").getRanges("A4,A5")})',
   '({format:workbook.getWorksheet("PANELS").getUsedRange().getConditionalFormats()[0]})','({nested:[{book:workbook}]})'])
   assert.throws(()=>vm.runInNewContext(instrumentOfficeObjects(probe),context),/Office Scripts API handles/);
  const metadata=vm.runInNewContext(instrumentOfficeObjects('({sheetName:workbook.getWorksheet("PANELS").getName(),values:[["P-1",1,true]]})'),context);
  assert.deepEqual(plain(metadata),{sheetName:'PANELS',values:[['P-1',1,true]]});
+ assert.equal(Format.prototype.setRanges,undefined,'older Microsoft runtimes do not expose ConditionalFormat.setRanges');
 });
 
 test('API collection harness rejects callbacks while preserving explicit iteration and indexing',()=>{
@@ -142,6 +148,13 @@ test('1010 panels across five zones keep worksheet API reads bounded on first an
  assert.ok(firstReads.worksheetNames<100&&firstReads.worksheetLookups<100,`First sync must cache worksheet names and lookups: ${JSON.stringify(firstReads)}`);
  assert.equal(firstReads.applications,0,'QA sync must not request a workbook-wide recalculation');
  assert.deepEqual(h.workbook.writes.filter(value=>value.kind==='calculateRange'),[{kind:'calculateRange',sheet:qaSheetName,address:'H7:I1016'}]);
+ const owned=[];for(const sheet of h.workbook.sheets)for(const rule of sheet.formats)if(rule.formula.includes(marker))owned.push(rule);
+ assert.equal(owned.length,6,'one PANELS rule and one exact union rule per elevation zone');
+ for(let zone=1;zone<=5;zone++){
+  const expected=[];for(let index=zone-1;index<ids.length;index+=5)expected.push(`F${index+20}`);
+  const sheet=h.workbook.getWorksheet(`ELEVATIONS - ZONE ${zone}`);assert.equal(sheet.formats.length,1);
+  assert.equal(sheet.formats[0].address,expected.join(','));assert.equal(sheet.formats[0].setRanges,undefined);
+ }
  h.workbook.writes=[];h.workbook.resetReads();
  const unchanged=h.run(data),unchangedReads={...h.workbook.reads};
  assert.equal(unchanged.changed,false);assert.deepEqual(h.workbook.writes,[]);
