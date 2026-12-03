@@ -19,8 +19,21 @@ function planFor(store,panelId,mainPanelId){
   check(parent,'Choose an existing main panel with the same panel reference, project and order. Refresh the review if it changed.',409);
   return {state,plan:{panelId,mainPanelId,component:identity(state.component),parent:identity(parent),snapshot:state.snapshot,revision:state.revision,restoreEpoch:state.restoreEpoch}};
 }
+function componentReviewItems(store,body){
+  check(Object.keys(body).every(key=>['action','project','orderNumber'].includes(key)),'Only the selected component review can be loaded');
+  check(typeof body.project==='string'&&body.project.trim()&&body.project.length<=120&&!control.test(body.project)&&typeof body.orderNumber==='string'&&body.orderNumber.trim()&&body.orderNumber.length<=100&&!control.test(body.orderNumber),'Choose the project and order for this review');
+  const panels=attestQaAssemblyPanels(store,store.read('app:cncPanels',[])),scope={jobReference:body.project,orderNumber:body.orderNumber},rows=panels.filter(panel=>sameAssemblyOrder(panel,scope)),counts=new Map();
+  for(const panel of panels)counts.set(panel.id,(counts.get(panel.id)||0)+1);
+  check(rows.every(panel=>validId(panel.id)&&counts.get(panel.id)===1),'This order has conflicting saved identities. Refresh CNC before reviewing links.',409);
+  const relations=new Map(rows.map(panel=>[panel.id,qaAssemblyRelation(panel,panels)])),caps=new Map();
+  for(const panel of rows){const relation=relations.get(panel.id);if(relation?.mainPanelId){if(!caps.has(relation.mainPanelId))caps.set(relation.mainPanelId,[]);caps.get(relation.mainPanelId).push(identity(panel));}}
+  const records=new Map(store.readQaForDispatch().filter(record=>record.kind==='panel').map(record=>[record.id,record]));
+  const items=rows.filter(panel=>panel.status==='completed').map(panel=>{const record=records.get(panel.id),relation=relations.get(panel.id),assembly=relation|| (caps.has(panel.id)?{role:'main',caps:caps.get(panel.id)}:null);return {...identity(panel),kind:'panel',status:record?.status==='replaced'?'replaced':panel.status,cutAt:panel.completedAt||null,qaStandaloneRequired:!relation,...(record?.replacementId?{replacementId:record.replacementId}:{}),...(assembly?{qaAssembly:assembly}:{}),evidenceLoaded:false};});
+  return {ok:true,items,revision:store.read('revision',0),restoreEpoch:store.read('restoreEpoch',0)};
+}
 export function qaAssemblyLink(store,body,actor){
   check(actor?.isAdmin===true,'Only administrators can associate components with a main panel',403);store.requireTask(actor,'factory.qa');
+  if(body?.action==='list')return componentReviewItems(store,body);
   check(body&&['context','preview','save'].includes(body.action)&&validId(body.panelId),'Choose an existing component');
   const allowed=new Set(['action','panelId',...(body.action==='context'?[]:['mainPanelId']),...(body.action==='save'?['snapshot','revision','restoreEpoch','mutationId','reason','confirmed']:[])]);
   check(Object.keys(body).every(key=>allowed.has(key)),'Only the reviewed component association can change');
