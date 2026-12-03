@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {readCncStickerContext,cncStickerPhysicalSignature} from './cnc-sticker-review.js';
 import {requireCondition as check} from './security.js';
+import {readCncProjectPhysicalContext} from './cnc-project-physical-context.js';
 
 const proof=Symbol('server-validated-qa-assembly'),members=Symbol('qa-assembly-all-records'),graphs=new WeakMap();
 export function qaPanelsById(panels){const map=new Map(panels.map(panel=>[panel.id,panel]));Object.defineProperty(map,members,{value:panels});const graph=relationshipGraph(panels);graphs.set(map,graph);graphs.set(panels,graph);return map;}
@@ -29,12 +30,14 @@ export function attestQaAssemblyPanels(store,panels){
   for(const panel of panels){
     if(!panel||typeof panel!=='object')continue;
     delete panel[proof];let context=null;
+    const corrected=readCncProjectPhysicalContext(store,panel,cncStickerPhysicalSignature(panel));
+    if(corrected)Object.defineProperty(panel,proof,{value:{physicalSignature:corrected.assemblyPhysicalSignature,currentPhysicalSignature:corrected.physicalSignature},configurable:true});
     if(panel.sticker)try{context=readCncStickerContext(store,panel,{panels,cache});}catch{}
-    if(context)Object.defineProperty(panel,proof,{value:{...context,source:'reviewed_sticker',revision:context.reviewId},configurable:true});
+    if(context)Object.defineProperty(panel,proof,{value:{...(panel[proof]||{}),...context,source:'reviewed_sticker',revision:context.reviewId},configurable:true});
     const link=store.read(ASSEMBLY_LINK_PREFIX+panel.id,null);
     if(link?.schemaVersion===1&&link.panelId===panel.id&&typeof link.id==='string'){
       const receipt=store.read(ASSEMBLY_LINK_RECEIPT+link.id,null);
-      if(receipt&&JSON.stringify(receipt.link)===JSON.stringify(link))Object.defineProperty(panel,proof,{value:{role:'cap',mainPanelId:link.mainPanelId,source:'admin_link',revision:link.id,coverageRevision:link.coverageRevision,side:link.side||null,parentReference:link.parentReference||''},configurable:true});
+      if(receipt&&JSON.stringify(receipt.link)===JSON.stringify(link))Object.defineProperty(panel,proof,{value:{...(panel[proof]||{}),role:'cap',mainPanelId:link.mainPanelId,source:'admin_link',revision:link.id,coverageRevision:link.coverageRevision,side:link.side||null,parentReference:link.parentReference||''},configurable:true});
     }
   }
   graphs.set(panels,relationshipGraph(panels));
@@ -64,7 +67,8 @@ const issueFor=(panel,record)=>{
   if(['recut','rework','fail'].includes(record?.latest?.status)||Object.values(record?.latest?.results||{}).includes('fail'))return 'Component has a failed QA inspection';
   return '';
 };
-const capSnapshot=(panel,record,relation)=>({id:panel.id,status:panel.status,cutAt:panel.completedAt??null,physicalSignature:cncStickerPhysicalSignature(panel),linkRevision:relation.linkRevision,mainPanelId:relation.mainPanelId,qaStatus:record?.status||'awaiting',attemptId:record?.latest?.id||null,attemptAt:record?.latest?.checkedAt||null,attemptStatus:record?.latest?.status||null,attemptResults:record?.latest?.results||null,resetId:record?.qaReset?.id||null,resetPending:record?.qaReset?.pending===true,replacementId:record?.replacementId||null,remakeOf:record?.remakeOf||null});
+const assemblyPhysicalSignature=panel=>{const current=cncStickerPhysicalSignature(panel);return panel[proof]?.currentPhysicalSignature===current?panel[proof].physicalSignature:current;};
+const capSnapshot=(panel,record,relation)=>({id:panel.id,status:panel.status,cutAt:panel.completedAt??null,physicalSignature:assemblyPhysicalSignature(panel),linkRevision:relation.linkRevision,mainPanelId:relation.mainPanelId,qaStatus:record?.status||'awaiting',attemptId:record?.latest?.id||null,attemptAt:record?.latest?.checkedAt||null,attemptStatus:record?.latest?.status||null,attemptResults:record?.latest?.results||null,resetId:record?.qaReset?.id||null,resetPending:record?.qaReset?.pending===true,replacementId:record?.replacementId||null,remakeOf:record?.remakeOf||null});
 export function mainQaAssembly(panel,panels,records){
   if(!panel)return null;
   const all=allPanels(panels),byQa=records instanceof Map?records:new Map(records.map(value=>[value.id,value]));
@@ -72,7 +76,7 @@ export function mainQaAssembly(panel,panels,records){
   const caps=all.map(component=>({component,relation:qaAssemblyRelation(component,all)})).filter(({relation})=>relation?.mainPanelId===panel.id).sort((a,b)=>String(a.component.id).localeCompare(String(b.component.id)));
   if(!caps.length)return null;
   const snapshots=caps.map(({component,relation})=>capSnapshot(component,byQa.get(component.id),relation));
-  const signature=hash({mainPanelId:panel.id,mainCutAt:panel.completedAt??null,mainPhysicalSignature:cncStickerPhysicalSignature(panel),caps:snapshots});
+  const signature=hash({mainPanelId:panel.id,mainCutAt:panel.completedAt??null,mainPhysicalSignature:assemblyPhysicalSignature(panel),caps:snapshots});
   return {role:'main',signature,caps:caps.map(({component,relation},index)=>({id:component.id,reference:component.panelNumber||'',sheetNumber:component.sheetNumber??'',side:relation.side,linkState:relation.linkState,status:component.status,cutAt:component.completedAt??null,qaStatus:byQa.get(component.id)?.status||'awaiting',issues:[issueFor(component,byQa.get(component.id))].filter(Boolean),snapshot:snapshots[index]})),issues:[],snapshot:{signature,mainPanelId:panel.id,caps:snapshots}};
 }
 export function mainAssemblyCoverage(panel,record,assembly){

@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {correctCncOrderProject} from '../src/cnc-order-project-correction.js';
 import {qaProductionSignature,activePanelQaExemption} from '../src/qa-exemptions.js';
+import {prepareCncStickerMutation,readCncStickerContext,cncStickerPhysicalSignature} from '../src/cnc-sticker-review.js';
+import {attestQaAssemblyPanels,qaAssemblyRelation,mainQaAssembly,mainAssemblyCoverage} from '../src/qa-assemblies.js';
+import {panelAreaFor,readPanelAreaWithSticker} from '../src/qa-panel-area.js';
 
 const admin={username:'admin',isAdmin:true},scope={project:'Milton Green',orderNumber:'101'},target={id:'correct-project',name:'Milton Green Hotel',active:true};
 const panel={id:'g-b2-stable-record',jobReference:scope.project,orderNumber:'101',sheetNumber:'32',panelNumber:'G-B2',status:'completed',completedAt:'2026-11-01T00:00:00Z',completedBy:'cutter',isRemake:true,remakeReason:'SITE ISSUES',sheetWidth:1440,sheetHeight:1440,totalPanelArea:0.42,fabricationArea:{method:'manual',areaM2:0.42},stockItemId:'original-stock',stockItemType:'variant'};
@@ -49,7 +52,7 @@ test('target CNC collisions, duplicate identities and genuinely shared loads are
  ];
  for(const extra of cases){const f=fixture(extra);assert.throws(()=>f.preview());assert.deepEqual(f.writes,[]);}
 });
-test('sticker, component, CAD and outside recut links cannot silently lose their reviewed project',()=>{
+test('invalid sticker/component reviews, orphan caps, CAD and outside recut links remain blocked',()=>{
  for(const extra of [
   {'app:cncPanels':[{...panel,sticker:{reviewId:'review'}}]},
   {'app:cncPanels':[{...panel,panelNumber:'G-B2 EP-L'}]},
@@ -91,4 +94,80 @@ test('changed legacy delivery evidence requires a new preview even when CNC revi
 test('a shared load reports its ID and the unrelated panel reference without moving any records',()=>{
  const other={...panel,id:'another-panel',jobReference:'Another project',panelNumber:'OTHER-1'},f=fixture({'app:cncPanels':[panel,other],'panel-dispatch-loads':[{id:'shared-truck',status:'dispatched_to_site',panelIds:[panel.id,other.id],legs:[{destinationType:'site'}]}]});
  assert.throws(()=>f.preview(),/shared-truck.*OTHER-1.*shared load/);assert.deepEqual(f.writes,[]);
+});
+
+function assemblyFixture({kind='sticker',pending=false}={}){
+ const main={...panel,id:'main',panelNumber:'P1',fabricationArea:undefined},cap={...panel,id:'cap',panelNumber:kind==='admin'?'P1':'P1 EP-L',sheetNumber:'33',fabricationArea:undefined};
+ const f=fixture({'app:cncPanels':[main,cap],orders:[],'panel-dispatch-loads':[],'qa-checks':[]});
+ if(kind==='sticker'){
+  const reviewId='original-sticker-review',a={...main,status:'pending',sticker:{reviewId,labelId:'main-label',role:'main',mainPanelId:'main',areaM2:1.25}},b={...cap,status:'pending',sticker:{reviewId,labelId:'left-label',role:'cap',mainPanelId:'main'}};
+  const activity={id:reviewId,type:'cnc',source:'cnc-stickers',panelRecordIds:['main','cap'],stickerReview:{schemaVersion:1,confirmed:true,scopeConfirmed:true,areaGeneration:null,restoreEpoch:0,scope,source:{fileName:'Original stickers.pdf',sha256:'a'.repeat(64),bytes:2345},labels:[{page:1,labelId:'main-label',reference:'P1',areaM2:1.25,caps:[{labelId:'left-label',reference:'P1 EP-L',parentReference:'P1',side:'L',evidence:'end-plate-label'}]}],mappings:[{panelId:'main',labelId:'main-label',role:'main',mainPanelId:'main'},{panelId:'cap',labelId:'left-label',role:'cap',mainPanelId:'main'}]}};
+  f.docs['app:cncPanels']=[];
+  const changes=[a,b].map(after=>({field:'cncPanels',id:after.id,before:null,after}));changes.push({field:'transactions',id:reviewId,before:null,after:activity});
+  const prepared=prepareCncStickerMutation(f.store,changes,admin,'2026-10-30T00:00:00Z','original-scheduling-mutation');
+  for(const doc of prepared.reviewDocuments)f.docs[doc.key]=doc.value;
+  f.docs['app:cncPanels']=[{...a,status:'completed'},{...b,status:'completed'}];
+ }else if(kind==='admin'){
+  const link={schemaVersion:1,id:'original-admin-link',panelId:'cap',mainPanelId:'main',parentReference:'P1',side:null,source:'admin_review',by:'original-admin',at:'2026-10-30T00:00:00Z'};
+  f.docs['qa-assembly-link:cap']=link;f.docs['qa-assembly-link-receipt:'+link.id]={link,reason:'Original component association'};
+ }
+ if(pending)f.docs['app:cncPanels']=f.docs['app:cncPanels'].map(p=>({...p,status:'pending',completedAt:null,completedBy:null}));
+ const capPanel=f.docs['app:cncPanels'][1];
+ f.docs['qa-checks']=[{id:'cap',kind:'panel',status:'not_required',qaExemption:{id:'real-cap-exemption',cutAt:capPanel.completedAt,productionSignature:qaProductionSignature(capPanel),by:'original-admin',reason:'Included with full panel'},latest:null,history:[],qaExemptionHistory:[{action:'grant',id:'original-authorization'}]}];
+ if(pending)f.docs['qa-checks']=[];
+ const rows=attestQaAssemblyPanels(f.store,structuredClone(f.docs['app:cncPanels'])),assembly=mainQaAssembly(rows[0],rows,f.docs['qa-checks']);
+ if(!pending)f.docs['qa-checks'].push({id:'main',kind:'panel',status:'approved',latest:{id:'original-main-inspection',status:'approved',checkedAt:'2026-11-02T00:00:00Z',assemblyQa:assembly.snapshot,photo:{id:'original-evidence'}},history:[{id:'historical-inspection'}]});
+ return f;
+}
+const liveAssembly=f=>{const rows=attestQaAssemblyPanels(f.store,structuredClone(f.docs['app:cncPanels']));return {rows,assembly:mainQaAssembly(rows[0],rows,f.docs['qa-checks'])};};
+test('whole-order correction retains reviewed stickers, admin associations and inferred components with exact current assembly QA coverage',()=>{
+ for(const kind of ['sticker','admin','inferred']){
+  const f=assemblyFixture({kind}),before=structuredClone(f.docs),original=liveAssembly(f),preview=f.preview();
+  assert.deepEqual(f.writes,[]);assert.equal(preview.plan.assemblyReview.components,1);assert.equal(preview.plan.assemblyReview.mainPanels,1);
+  f.save();const after=liveAssembly(f),record=f.docs['qa-checks'].find(r=>r.id==='main');
+  assert.equal(after.assembly.signature,original.assembly.signature);assert.equal(mainAssemblyCoverage(after.rows[0],record,after.assembly).covered,true);
+  assert.equal(qaAssemblyRelation(after.rows[1],after.rows).mainPanelId,'main');assert.equal(activePanelQaExemption(after.rows[1],f.docs['qa-checks'].find(r=>r.id==='cap')),true);
+  assert.deepEqual(record,before['qa-checks'].find(r=>r.id==='main'));
+  for(const [key,value]of Object.entries(before))if(/^(cnc-sticker-review:|qa-assembly-link|qa-panel-area:)/.test(key))assert.deepEqual(f.docs[key],value,key);
+  if(kind==='sticker'){
+   assert.equal(f.docs['cnc-order-project-correction:correction-request-12345'].originalReviewDocuments.filter(doc=>doc.key==='cnc-sticker-review:original-sticker-review').length,1);
+   assert.equal(readCncStickerContext(f.store,after.rows[0],{panels:after.rows}).areaM2,1.25);
+   assert.equal(readCncStickerContext(f.store,after.rows[1],{panels:after.rows}).role,'cap');
+   assert.equal(panelAreaFor(after.rows[0],record,readPanelAreaWithSticker(f.store,after.rows[0])).areaM2,1.25);
+  }
+ }
+});
+test('subsequent project corrections retain the first physical identity without rewriting immutable sticker or QA receipts',()=>{
+ const f=assemblyFixture(),before=structuredClone(f.docs),initial=liveAssembly(f).assembly.signature;f.save();
+ const next={id:'next-project',name:'141 Queen Street Mall',active:true};f.docs.projects.push(next);
+ const body={action:'preview',scope:{project:target.name,orderNumber:'101'},targetProjectId:next.id},plan=correctCncOrderProject(f.store,body,admin).plan;
+ correctCncOrderProject(f.store,{...body,action:'save',snapshot:plan.snapshot,revision:plan.revision,restoreEpoch:plan.restoreEpoch,reason:'Final shared project name',mutationId:'second-project-correction-12345',confirmed:true},admin);
+ const after=liveAssembly(f);assert.equal(after.assembly.signature,initial);assert.equal(readCncStickerContext(f.store,after.rows[1],{panels:after.rows}).role,'cap');assert.deepEqual(f.docs['cnc-sticker-review:original-sticker-review'],before['cnc-sticker-review:original-sticker-review']);
+});
+test('physical edits, recuts and permanent invalidation still invalidate original sticker trust or main assembly coverage after a project correction',()=>{
+ for(const change of [f=>f.docs['app:cncPanels'][1].sheetWidth++,f=>f.docs['app:cncPanels'][1].completedAt='2026-12-02T00:00:00Z',f=>f.docs['app:cncPanels'][1].sticker.mainPanelId='missing']){
+  const f=assemblyFixture();f.save();const initial=liveAssembly(f).assembly.signature;change(f);const after=liveAssembly(f);assert.notEqual(after.assembly?.signature,initial);
+  if(f.docs['app:cncPanels'][1].sheetWidth!==panel.sheetWidth||f.docs['app:cncPanels'][1].sticker.mainPanelId==='missing')assert.equal(readCncStickerContext(f.store,after.rows[1],{panels:after.rows}),null);
+ }
+ const f=assemblyFixture();f.save();f.docs['cnc-sticker-invalidated:original-sticker-review:cap']={reason:'Explicitly invalidated'};assert.equal(readCncStickerContext(f.store,f.docs['app:cncPanels'][1]),null);assert.throws(()=>correctCncOrderProject(f.store,{action:'preview',scope:{project:target.name,orderNumber:'101'},targetProjectId:target.id},admin));
+});
+test('a loose or tampered correction context cannot authorize sticker or assembly identity',()=>{
+ for(const tamper of [f=>delete f.docs['cnc-order-project-correction:correction-request-12345'],f=>f.docs['cnc-project-physical:cap'].assemblyPhysicalSignature='0'.repeat(64),f=>f.docs['cnc-project-physical:cap'].stickerPhysicalSignature='0'.repeat(64)]){
+  const f=assemblyFixture();f.save();tamper(f);assert.equal(readCncStickerContext(f.store,f.docs['app:cncPanels'][1]),null);
+ }
+});
+test('external main/component references, invalid reviews, and changed sticker receipts require review before saving',()=>{
+ for(const mutate of [f=>f.docs['app:cncPanels'].push({...panel,id:'foreign-cap',jobReference:'Another project',sticker:{mainPanelId:'main'}}),f=>f.docs['cnc-sticker-review:original-sticker-review'].bindings.cap.physicalSignature='0'.repeat(64),f=>f.docs['app:cncPanels'][1].sticker.mainPanelId='outside']){
+  const f=assemblyFixture();mutate(f);assert.throws(()=>f.preview());assert.deepEqual(f.writes,[]);
+ }
+ const f=assemblyFixture(),body=f.payload();f.docs['cnc-sticker-review:original-sticker-review'].source.fileName='Changed source.pdf';assert.throws(()=>correctCncOrderProject(f.store,body,admin),/changed/);assert.deepEqual(f.writes,[]);
+});
+test('pending reviewed parts can still be cut using the original sticker review after the project correction',()=>{
+ const f=assemblyFixture({pending:true});f.save();const cap=f.docs['app:cncPanels'][1],after={...cap,status:'completed',completedAt:'2026-12-03T00:00:00Z',completedBy:'cutter'},prepared=prepareCncStickerMutation(f.store,[{field:'cncPanels',id:cap.id,before:cap,after}],admin,'2026-12-03T00:00:00Z','cut-after-project-correction');
+ assert.equal(prepared.qaChanged,true);assert.equal(prepared.records[0].status,'not_required');assert.equal(prepared.records[0].qaExemption.source,'cnc-stickers');
+});
+
+test('a failed assembly correction rolls every authorization, review pointer, panel and QA record back atomically',()=>{
+ const f=assemblyFixture(),body=f.payload(),before=structuredClone(f.docs);f.store.audit=()=>{throw Error('Simulated final ledger failure');};
+ assert.throws(()=>correctCncOrderProject(f.store,body,admin),/ledger failure/);assert.deepEqual(f.docs,before);assert.deepEqual(f.broadcasts,[]);
 });
