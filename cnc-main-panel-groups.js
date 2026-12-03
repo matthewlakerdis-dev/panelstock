@@ -117,7 +117,7 @@
   function View({React,panels,visiblePanels,relationItems,onShowSheets}){
     const h=React.createElement,[expanded,setExpanded]=React.useState(()=>new Set()),model=buildGroups(panels,{visiblePanels:visiblePanels??panels,relationItems});
     const button='rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-cyan-800';
-    const detail=panel=>'Sheet '+sheetLabel(panel)+(panel.copyNumber?' · Copy '+panel.copyNumber:'')+' · '+cutLabel(panel)+quantityLabel(panel);
+    const detail=panel=>'Sheet '+sheetLabel(panel)+' · '+cutLabel(panel)+quantityLabel(panel);
     return h('section',{'aria-label':'Main panels and their caps',className:'space-y-3'},
       h('div',{className:'flex flex-wrap items-center justify-between gap-2'},h('p',{className:'text-sm text-slate-700'},'Caps are grouped with their main panel across sheets.'),typeof onShowSheets==='function'&&h('button',{type:'button',className:button,onClick:()=>onShowSheets()},'Show sheets')),
       h('p',{className:'text-xs text-slate-500'},'Use Sheets to complete cutting or manage offcuts.'),

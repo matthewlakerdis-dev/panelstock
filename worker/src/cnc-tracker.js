@@ -70,7 +70,7 @@ function render(){
    section.append(heading);
    for(const panel of sheetPanels){
     const card=el('article','panel'), head=el('div','panel-head'), state=panelState(panel),done=state==='completed';
-    head.append(el('span','label',(state==='history'?'Original record ':'Panel ')+normalizeCncInput(panel).panelNumber+(panel.copyNumber?' · Copy '+panel.copyNumber:'')),el('span','badge'+(done?' done':state==='unusable'?' unusable':state==='history'?' history':''),state==='unusable'?'Unusable · recut requested':state==='history'?'Original cutting history':done?'Completed':'Pending'));card.append(head);
+    head.append(el('span','label',(state==='history'?'Original record ':'Panel ')+normalizeCncInput(panel).panelNumber),el('span','badge'+(done?' done':state==='unusable'?' unusable':state==='history'?' history':''),state==='unusable'?'Unusable · recut requested':state==='history'?'Original cutting history':done?'Completed':'Pending'));card.append(head);
     if(panel.completedAt)card.append(el('div','meta',(done?'Completed ':'Cut ')+date(panel.completedAt)+(panel.completedBy?' by '+panel.completedBy:'')));
     grid.append(card);
    }

@@ -29,7 +29,7 @@ test('part selection expands legacy IDs and exact copies within the full physica
  const parts=api.partsFor([panel('legacy','A-1, A-2\nA-3'),panel('copy','A-2',{copyNumber:3}),panel('other','A-4',{sheetNumber:'2'}),panel('aggregate','A-5',{cncRecutAggregate:{childIds:['child']}}),panel('failed','A-6',{cncUnusable:{requestId:'r'}})],scope);
  assert.deepEqual(parts.map(part=>[part.panelId,part.partIndex,part.reference,part.copyNumber]),[['legacy',0,'A-1',undefined],['legacy',1,'A-2',undefined],['legacy',2,'A-3',undefined],['copy',0,'A-2',3],['failed',0,'A-6',undefined]]);
  assert.equal(parts.at(-1).unusable,true);
- const repeated=api.partsFor([panel('duplicates','A, a',{copyNumber:2})],scope);assert.deepEqual(repeated.map(part=>part.copyNumber),[2,3]);assert.deepEqual(repeated.map(api.partLabel),['A · Copy 2','a · Copy 3']);assert.deepEqual(repeated.map(part=>part.partIndex),[0,1]);
+ const repeated=api.partsFor([panel('duplicates','A, a',{copyNumber:2})],scope);assert.deepEqual(repeated.map(part=>part.copyNumber),[2,3]);assert.deepEqual(repeated.map(api.partLabel),['A','a']);assert.deepEqual(repeated.map(part=>part.partIndex),[0,1]);
  assert.deepEqual(api.partsFor([panel('duplicates','A, A')],scope).map(part=>part.copyNumber),[1,2]);
  assert.equal(api.partsFor([panel('same','A-1',{jobReference:'Another project'})],scope).length,0);
 });

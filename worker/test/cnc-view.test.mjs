@@ -32,12 +32,13 @@ function viewHarness(){
 
 test('shared tracker preserves sheet groups and status filters without label printing',()=>{
  const view=viewHarness();
- const panels=[{id:'a',jobReference:'Job A',orderNumber:'0007',sheetNumber:'1',panelNumber:'A',status:'pending'},{id:'b',jobReference:'job A',orderNumber:'0007',sheetNumber:'1',panelNumber:'B-marker',status:'completed'},{id:'c',jobReference:'Job A',orderNumber:'0007',sheetNumber:'01',panelNumber:'C',status:'pending'},{id:'other',jobReference:'Job B',orderNumber:'0007',sheetNumber:'1',panelNumber:'A',status:'pending'}];
+ const panels=[{id:'a',jobReference:'Job A',orderNumber:'0007',sheetNumber:'1',panelNumber:'A',status:'pending'},{id:'b',jobReference:'job A',orderNumber:'0007',sheetNumber:'1',panelNumber:'B-marker',copyNumber:3,status:'completed'},{id:'c',jobReference:'Job A',orderNumber:'0007',sheetNumber:'01',panelNumber:'C',status:'pending'},{id:'other',jobReference:'Job B',orderNumber:'0007',sheetNumber:'1',panelNumber:'A',status:'pending'}];
  vm.runInContext('panels='+JSON.stringify(panels)+';',view.context);
  view.nodes.get('search').value='B-marker';vm.runInContext('render()',view.context);
  assert.equal(view.all().filter(node=>node.tag==='a').length,0);
  assert.equal(view.all().filter(node=>node.className==='sheet-heading').length,1);
  assert.ok(view.all().some(node=>node.textContent==='Panel B-marker'));
+ assert.equal(view.all().some(node=>String(node.textContent||'').includes('Copy 3')),false);assert.equal(panels[1].copyNumber,3);
  view.nodes.get('search').value='';vm.runInContext("status.value='pending';render()",view.context);
  assert.equal(view.all().filter(node=>node.tag==='a').length,0);
  assert.equal(view.all().filter(node=>node.className==='sheet-heading').length,3);

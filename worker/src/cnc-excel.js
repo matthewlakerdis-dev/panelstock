@@ -36,8 +36,9 @@ export function buildCncExcelRows(panels,splitDateTime) {
     }
     const uploaded=splitDateTime(uploadedPanel.uploadedAt),finished=splitDateTime(completedPanel.completedAt),row=index+2;
     const usable=group.panels.filter(isCncUsable),rejected=group.panels.filter(isCncUnusable),partial=group.panels.some(panel=>isCncUnusable(panel)||isCncAggregate(panel));
-    const panelLabel=panel=>panel.panelNumber?(panel.panelNumber+(panel.copyNumber?' (copy '+panel.copyNumber+')':'')):'';
-    const panelIds=[...new Set(usable.map(panelLabel).filter(Boolean))].join(', ');
+    const panelLabel=panel=>panel.panelNumber||'';
+    // Keep physical copies distinct while showing only their printed IDs.
+    const panelIds=[...new Map(usable.filter(panel=>panel.panelNumber).map(panel=>[JSON.stringify([panel.panelNumber,panel.copyNumber||null]),panelLabel(panel)])).values()].join(', ');
     // A shared nesting total cannot be divided between good and damaged parts.
     // Keep the physical sheet and stock history, and report only known good area.
     const areaPanels=partial?usable.filter(panel=>panel.panelAreaScope!=='sheet'):usable;
