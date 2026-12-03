@@ -52,7 +52,7 @@ test('Reports downloads require an admin session and return private Excel snapsh
  assert.equal(scoped.headers.get('content-disposition'),'attachment; filename="Production-m2_Panels_Daily_All-Periods_Project-Legacy-exemption-project_Order-LEGACY-1.pdf"');
  assert.equal((await PDFDocument.load(await scoped.arrayBuffer())).getPageCount(),1);
 
- for(const report of ['cnc-tracker','cnc-daily','cnc-weekly','cnc-monthly','site-orders','m2-daily-panels','m2-weekly-gates','m2-monthly-all']){
+ for(const report of ['cnc-tracker','cnc-daily','cnc-weekly','cnc-monthly','site-orders','m2-daily-panels','m2-weekly-gates','m2-monthly-all','m2-projects-monthly']){
    const response=await mf.dispatchFetch('http://localhost/reports/'+report,{headers:{Authorization:'Bearer '+admin,Origin:origin}});
    assert.equal(response.status,200);
    assert.equal(response.headers.get('access-control-allow-origin'),origin);

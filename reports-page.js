@@ -193,11 +193,13 @@
         {id: "damage", label: "Stock damage", run: () => damage(range)},
         {id: "materials", label: "Material Catalogue"},
         {id: "m2", label: "Production m²", run: () => download(`m2-${period}-${product}`, {from, to, project:productionProject, order:productionOrder, format:"pdf"})},
+        {id: "m2-projects", label: "Production m² by project", run: () => download(`m2-projects-${period}`, {from, to, format:"pdf"})},
         ...(ActiveOrdersReportButton ? [{id: "active-orders", label: "Active Site Orders PDF"}] : []),
         {id: "qa", label: "QA inspection history"},
         {id: "email", label: "Stock and CNC email report", run: email}
       ];
       const report = reports.find(item => item.id === selection);
+      const isProduction = selection === "m2" || selection === "m2-projects";
       const isEmail = selection === "email";
       const isQa = selection === "qa";
       const isMaterials = selection === "materials";
@@ -248,9 +250,9 @@
               ...(productionProjects?.find(({project})=>project===productionProject)?.orders||[]).map(order=>h("option",{key:order,value:order},order))
             ])),
           selection === "m2" && productionOptionsError && h("p",{role:"alert",className:"text-sm text-red-700"},productionOptionsError),
-          selection === "m2" && field("Group by", {value:period, onChange:event => {setPeriod(event.target.value); setFrom(""); setTo(""); setStatus(null);}},
+          isProduction && field(selection === "m2-projects" ? "Range by" : "Group by", {value:period, onChange:event => {setPeriod(event.target.value); setFrom(""); setTo(""); setStatus(null);}},
             [["daily", "Daily"], ["weekly", "Weekly"], ["monthly", "Monthly"]].map(([value, label]) => h("option", {key:value, value}, label))),
-          selection === "m2" && h("div", {className:"grid gap-4 sm:grid-cols-2"},
+          isProduction && h("div", {className:"grid gap-4 sm:grid-cols-2"},
             periodBound("From " + periodUnit, from, setFrom), periodBound("To " + periodUnit, to, setTo)),
           report?.formats && field("Format", {value:format, onChange:event => {setFormat(event.target.value); setStatus(null);}}, [
             h("option", {key:"pdf", value:"pdf"}, "PDF"),
@@ -274,7 +276,7 @@
             ? "Recipients: " + recipients.join(", ")
             : "Add and save recipients in Email Reports settings before sending."),
           !isActiveOrders && !isActivity && !isMaterials && selection !== "stock" && h("button", {type:"submit", disabled:!canRun, className:"rounded-lg bg-cyan-800 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"},
-            busy ? "Running…" : isEmail ? "Send email report" : isQa ? "View inspection" : selection === "m2" ? "Download PDF" : "Run report"),
+            busy ? "Running…" : isEmail ? "Send email report" : isQa ? "View inspection" : isProduction ? "Download PDF" : "Run report"),
           status && h("p", {role:"status", className:status.ok ? "text-sm text-green-700" : "text-sm text-red-700"}, status.message)),
         selection === "stock" && renderStockExport(),
         isActivity && renderActivityReport(),
