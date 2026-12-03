@@ -46,7 +46,7 @@ test('order and sheet delete controls use all scheduled members, sit outside tog
  for(const toggle of all.filter(n=>n['aria-expanded']!==undefined))assert.equal(nodes(toggle.children).some(n=>n.type==='delete'||n.type==='button'),false);
  const sheets=vm.runInNewContext(source('CncSheetGroups')+';CncSheetGroups',runtime.context);
  all=nodes(runtime.render(sheets,{panels:[base],allPanels:existing.filter(p=>p.jobReference==='Alpha'),renderGroup:rows=>rows,onRemoveScheduled(){}}));assert.equal(all.find(n=>n.type==='delete').panels.length,2);
- const page=source(html.includes('  function CncTab(')?'CncTab':'CncPage');assert.match(page,/onRemoveScheduled: isAdmin && view === "pending" \? onRemoveScheduled : null/);assert.match(page,/isAdmin && view === "pending" &&/);
+ const page=source(html.includes('  function CncTab(')?'CncTab':'CncPage');assert.match(page,/onRemoveScheduled: isAdmin && view === "pending" \? onRemoveScheduled : null/);assert.match(page,/isAdmin\s*&&(?:\s*![\w.]+\s*&&)*\s*view\s*===\s*"pending"\s*&&/);
 });
 test('PDF review removes one sheet copy, preserves original numbering, supports undo and never deletes existing schedule data',async()=>{
  const stock={id:'stock',sku:'SKU',qty:8,width:4000,height:1500,material:'ACM',color:'White',thickness:4},pdfPages=[{page:1,project:'Alpha',orderNumber:'01',sheetNumber:'1',panelIds:['A','B'],quantity:2,sheetWidth:4000,sheetHeight:1500,panelArea:4,material:'ACM 4 mm',finish:'White'},{page:2,project:'Alpha',orderNumber:'01',sheetNumber:'2',panelIds:['C'],quantity:1,sheetWidth:4000,sheetHeight:1500,panelArea:4,material:'ACM 4 mm',finish:'White'}];
