@@ -1,0 +1,124 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import {transformSync} from 'esbuild';
+
+const source=fs.readFileSync(new URL('../../integrations/qa-excel/sync-qa-panels.ts',import.meta.url),'utf8');
+const compiled=transformSync(source,{loader:'ts',target:'es2020'}).code;
+const marker='PanelStock QA colours v1',qaSheetName='_PS QA Sync',now=Date.parse('2026-12-03T01:00:00Z');
+const plain=value=>JSON.parse(JSON.stringify(value));
+const letters=column=>{let value='';for(let next=column+1;next;next=Math.floor((next-1)/26))value=String.fromCharCode(65+(next-1)%26)+value;return value;};
+function position(address){const match=/^([A-Z]+)([0-9]+)$/.exec(address.replace(/\$/g,''));assert.ok(match,address);return [Number(match[2])-1,[...match[1]].reduce((sum,char)=>sum*26+char.charCodeAt(0)-64,0)-1];}
+function bounds(address){const [first,last=first]=address.split(':').map(position);return {top:first[0],left:first[1],bottom:last[0],right:last[1]};}
+class Range {
+ constructor(sheet,address){this.sheet=sheet;this.address=address;Object.assign(this,bounds(address));}
+ getRowIndex(){return this.top;} getColumnIndex(){return this.left;} getRowCount(){return this.bottom-this.top+1;}
+ getAddress(){return `'${this.sheet.name.replace(/'/g,"''")}'!${this.address}`;}
+ getTexts(){return Array.from({length:this.getRowCount()},(_,row)=>Array.from({length:this.right-this.left+1},(_,column)=>{const value=this.sheet.cells.get(`${row+this.top}:${column+this.left}`)??'';return String(value).replace(/^'/,'');}));}
+ setValues(rows){this.write(rows,'values');}
+ setFormulas(rows){this.write(rows,'formulas');}
+ write(rows,kind){assert.equal(rows.length,this.getRowCount());for(const [row,values]of rows.entries()){assert.equal(values.length,this.right-this.left+1);for(const [column,value]of values.entries())this.sheet.cells.set(`${row+this.top}:${column+this.left}`,value);}this.sheet.book.writes.push({kind,sheet:this.sheet.name,address:this.address,rows:plain(rows)});}
+ setNumberFormat(value){this.sheet.book.writes.push({kind:'numberFormat',sheet:this.sheet.name,address:this.address,value});}
+ clear(){for(let row=this.top;row<=this.bottom;row++)for(let column=this.left;column<=this.right;column++)this.sheet.cells.delete(`${row}:${column}`);this.sheet.book.writes.push({kind:'clear',sheet:this.sheet.name,address:this.address});}
+ getConditionalFormats(){return this.sheet.formats.slice();}
+ addConditionalFormat(type){if(this.sheet.book.failRuleAddOnSheet===this.sheet.name)throw Error('Synthetic Excel write interruption');const format=new Format(this.sheet,type,this.address);this.sheet.formats.unshift(format);this.sheet.book.writes.push({kind:'addConditionalFormat',sheet:this.sheet.name});return format;}
+}
+class Format {
+ constructor(sheet,type,address,formula=''){this.sheet=sheet;this.type=type;this.address=address;this.formula=formula;this.fill='';this.font='';this.stop=false;}
+ getType(){return this.type;}
+ getCustom(){return {getRule:()=>({getFormula:()=>this.formula,setFormula:value=>{this.formula=value;}}),getFormat:()=>({getFill:()=>({setColor:value=>{this.fill=value;}}),getFont:()=>({setColor:value=>{this.font=value;}})})};}
+ setRanges(range){this.address=range.address;}
+ getRanges(){return {getAddress:()=>`'${this.sheet.name}'!${this.address}`};}
+ setStopIfTrue(value){this.stop=value;}
+ delete(){this.sheet.formats=this.sheet.formats.filter(value=>value!==this);this.sheet.book.writes.push({kind:'deleteConditionalFormat',sheet:this.sheet.name});}
+}
+class Sheet {
+ constructor(book,name){this.book=book;this.name=name;this.cells=new Map();this.formats=[];this.visibility='visible';this.manualFills=new Map();}
+ put(address,value){const [row,column]=position(address);this.cells.set(`${row}:${column}`,value);return this;}
+ getName(){return this.name;}
+ getRange(address){return new Range(this,address);}
+ getRanges(address){return {address};}
+ getUsedRange(){const used=[...this.cells].filter(([,value])=>value!==''&&value!==null&&value!==undefined);if(!used.length)return undefined;const coordinates=used.map(([key])=>key.split(':').map(Number));const top=Math.min(...coordinates.map(([row])=>row)),bottom=Math.max(...coordinates.map(([row])=>row)),left=Math.min(...coordinates.map(([,column])=>column)),right=Math.max(...coordinates.map(([,column])=>column));return this.getRange(`${letters(left)}${top+1}:${letters(right)}${bottom+1}`);}
+ setVisibility(value){this.visibility=value;this.book.writes.push({kind:'visibility',sheet:this.name,value});}
+}
+class Workbook {
+ constructor(){this.sheets=[];this.names=[];this.writes=[];this.failRuleAddOnSheet=null;}
+ seedSheet(name){const sheet=new Sheet(this,name);this.sheets.push(sheet);return sheet;}
+ getWorksheet(name){return this.sheets.find(sheet=>sheet.name===name);}
+ getWorksheets(){return this.sheets.slice();}
+ addWorksheet(name){assert.equal(this.getWorksheet(name),undefined);this.writes.push({kind:'addSheet',sheet:name});return this.seedSheet(name);}
+ getNames(){return this.names.slice();}
+ addNamedItem(name,range,comment){const item={name,range,comment,getName(){return this.name;},getComment(){return this.comment;},delete:()=>{this.names=this.names.filter(value=>value!==item);this.writes.push({kind:'deleteName',name});}};this.names.push(item);this.writes.push({kind:'addName',name,range:range.address});return item;}
+ getApplication(){return {calculate:value=>this.writes.push({kind:'calculate',value})};}
+ snapshot(){return plain({sheets:this.sheets.map(sheet=>({name:sheet.name,cells:[...sheet.cells],formats:sheet.formats.map(format=>({address:format.address,formula:format.formula,fill:format.fill})),manualFills:[...sheet.manualFills],visibility:sheet.visibility})),names:this.names.map(name=>({name:name.name,range:name.range.address,comment:name.comment}))});}
+}
+function fixture(ids=['P-1','P-2']){
+ const workbook=new Workbook(),panels=workbook.seedSheet('PANELS'),mapping=workbook.seedSheet('PANEL MAP'),elevation=workbook.seedSheet('ELEVATIONS - ZONE 1');
+ for(const [address,value]of Object.entries({A1:'Panel Tracker',A3:'ID',L3:'ON TRUCK',M3:'INSTALLED',N3:'FAILED QA'}))panels.put(address,value);
+ for(const [column,value]of ['SHEET','PANEL ID','LABEL CELL','PANELS ROW'].entries())mapping.put(`${letters(column)}1`,value);
+ for(const [index,id]of ids.entries()){panels.put(`A${index+4}`,id);const cell=`F${index+20}`;elevation.put(cell,id);for(const [column,value]of [elevation.name,id,cell,index+4].entries())mapping.put(`${letters(column)}${index+2}`,value);}
+ panels.formats.push(new Format(panels,'custom',`A4:P${ids.length+3}`,'=$M4<>""'));
+ elevation.manualFills.set('F20','#C6EFCE');
+ const context={ExcelScript:{ConditionalFormatType:{custom:'custom'},ClearApplyTo:{contents:'contents'},SheetVisibility:{veryHidden:'veryHidden'},CalculationType:{recalculate:'recalculate'}},console,Date:class extends Date{static now(){return now;}}};
+ vm.createContext(context);vm.runInContext(compiled+';globalThis.run=main;',context);
+ return {workbook,panels,mapping,elevation,run:(data,project='Example Project')=>context.run(workbook,typeof data==='string'?data:JSON.stringify(data),project)};
+}
+const row=(panelId,qaApproved=true,extra={})=>({panelId,qaApproved,status:qaApproved?'approved':'recut',occurrenceCount:1,...extra});
+const feed=(rows=[row('P-1'),row('P-2',false)],extra={})=>({schemaVersion:1,project:'Example Project',generatedAt:new Date(now).toISOString(),revision:'a'.repeat(64),rows,...extra});
+const values=(sheet,address)=>sheet.getRange(address).getTexts();
+const businessSnapshot=h=>plain([h.panels,h.mapping,h.elevation].map(sheet=>({name:sheet.name,cells:[...sheet.cells],manualFills:[...sheet.manualFills]})));
+
+test('Office Script installs only owned QA overlays and gives existing site-status columns priority',()=>{
+ const h=fixture(),before=businessSnapshot(h),userRule=h.panels.formats[0];
+ const result=h.run(feed());assert.deepEqual(plain(result),{project:'Example Project',changed:true,panelCount:2,matchedPanelCount:2,approvedPanelCount:1,unknownFeedPanelCount:0,generatedAt:new Date(now).toISOString()});
+ assert.deepEqual(businessSnapshot(h),before);assert.ok(h.panels.formats.includes(userRule));
+ const qa=h.workbook.getWorksheet(qaSheetName);assert.equal(qa.visibility,'veryHidden');assert.deepEqual(values(qa,'F7:F8'),[['P-1'],['']]);assert.equal(h.workbook.names.length,3);
+ for(const sheet of [h.panels,h.elevation]){const rule=sheet.formats.find(value=>value.formula.includes(marker));assert.equal(rule.fill,'#7030A0');assert.equal(rule.font,'#FFFFFF');assert.equal(rule.stop,true);assert.match(rule.formula,/_PS_QA_Approved/);assert.match(rule.formula,/COUNTIFS\(_PS_QA_PanelIDs,.*_PS_QA_Blocked,1\)=0/);}
+ const formulas=qa.getRange('H7:I8').getTexts();for(const [index,cells]of formulas.entries()){assert.match(cells[0],new RegExp(`PANELS'!A${index+4}`));for(const column of ['L','M','N'])assert.ok(cells[1].includes(`PANELS'!${column}${index+4}<>""`));}
+ assert.ok(h.workbook.writes.filter(value=>['values','formulas','clear','numberFormat'].includes(value.kind)).every(value=>value.sheet===qaSheetName));
+});
+
+test('an unchanged snapshot and mapping makes no workbook writes, while missing or changed owned ranges repair',()=>{
+ const h=fixture();h.run(feed());h.workbook.writes=[];assert.equal(h.run(feed()).changed,false);assert.deepEqual(h.workbook.writes,[]);
+ h.elevation.formats[0].delete();h.workbook.writes=[];assert.equal(h.run(feed()).changed,true);assert.equal(h.elevation.formats.length,1);
+ h.elevation.formats[0].address='F20,F22';h.workbook.writes=[];assert.equal(h.run(feed()).changed,true);assert.equal(h.elevation.formats[0].address,'F20,F21');
+});
+
+test('moving mapped labels to another elevation removes old owned rules and retains user formatting',()=>{
+ const h=fixture(),userRule=new Format(h.elevation,'custom','F20:F21','=1=1');h.elevation.formats.push(userRule);h.run(feed());
+ const nextZone=h.workbook.seedSheet('ELEVATIONS - ZONE 2');nextZone.put('F20','P-1').put('F21','P-2');h.mapping.put('A2',nextZone.name).put('A3',nextZone.name);
+ const before=businessSnapshot(h);assert.equal(h.run(feed()).changed,true);assert.deepEqual(businessSnapshot(h),before);assert.deepEqual(h.elevation.formats,[userRule]);assert.equal(nextZone.formats.length,1);assert.ok(nextZone.formats[0].formula.includes(marker));assert.equal(nextZone.formats[0].address,'F20,F21');
+ const owned=h.workbook.getWorksheets().flatMap(sheet=>sheet.formats).filter(rule=>rule.formula.includes(marker));assert.equal(owned.length,2);
+ h.workbook.writes=[];assert.equal(h.run(feed()).changed,false);assert.deepEqual(h.workbook.writes,[]);
+});
+
+test('a later reset clears approvals and preserves both user formatting and manual workbook data',()=>{
+ const h=fixture(),before=businessSnapshot(h);h.run(feed());const userRule=h.panels.formats.find(value=>!value.formula.includes(marker));
+ const update=feed([row('P-1',false),row('P-2',false)],{revision:'b'.repeat(64),generatedAt:new Date(now+1000).toISOString()});assert.equal(h.run(update).approvedPanelCount,0);assert.deepEqual(values(h.workbook.getWorksheet(qaSheetName),'F7:F8'),[[''],['']]);assert.deepEqual(businessSnapshot(h),before);assert.ok(h.panels.formats.includes(userRule));assert.equal(h.panels.formats.length,2);assert.equal(h.elevation.formats.length,1);
+});
+
+test('wrong projects, invalid feeds and unmapped identities fail before changing the workbook',()=>{
+ const cases=[['wrong feed project',feed(undefined,{project:'Other project'}),'match this project'],['stale feed',feed(undefined,{generatedAt:new Date(now-16*60*1000).toISOString()}),'out of date'],['future feed',feed(undefined,{generatedAt:new Date(now+6*60*1000).toISOString()}),'out of date'],['unknown IDs',feed([row('X-1')]),'No QA panel IDs'],['duplicate IDs',feed([row('P-1'),row(' p-1 ')]),'duplicate panel IDs'],['invalid boolean',feed([row('P-1','true')]),'invalid panel row'],['invalid revision',feed(undefined,{revision:1}),'match this project'],['invalid JSON','{','not valid JSON']];
+ for(const [name,data,error]of cases){const h=fixture(),before=h.workbook.snapshot();assert.throws(()=>h.run(data),new RegExp(error),name);assert.deepEqual(h.workbook.snapshot(),before,name);assert.equal(h.workbook.writes.length,0,name);}
+ const h=fixture();h.run(feed());h.workbook.writes=[];const before=h.workbook.snapshot();assert.throws(()=>h.run(feed(undefined,{project:'Another project',revision:'b'.repeat(64)}),'Another project'),/already linked to a different/);assert.deepEqual(h.workbook.snapshot(),before);assert.equal(h.workbook.writes.length,0);
+});
+
+test('bad map rows, addresses and elevation labels never write or claim the workbook',()=>{
+ for(const change of [h=>h.mapping.put('D2',5),h=>h.mapping.put('C2','F20:G20'),h=>h.mapping.put('C2','XFE20'),h=>h.mapping.put('A2','MISSING'),h=>h.elevation.put('F20','OTHER'),h=>h.panels.put('M3','Changed header')]){const h=fixture();change(h);const before=h.workbook.snapshot();assert.throws(()=>h.run(feed()),/PANEL MAP|PANELS layout/);assert.deepEqual(h.workbook.snapshot(),before);assert.equal(h.workbook.writes.length,0);}
+});
+
+test('older snapshots, occupied reserved sheet and conflicting named ranges are protected',()=>{
+ const h=fixture();h.run(feed());h.workbook.writes=[];const before=h.workbook.snapshot();assert.throws(()=>h.run(feed(undefined,{generatedAt:new Date(now-1000).toISOString(),revision:'b'.repeat(64)})),/older QA snapshot/);assert.deepEqual(h.workbook.snapshot(),before);assert.equal(h.workbook.writes.length,0);
+ const occupied=fixture();occupied.workbook.seedSheet(qaSheetName).put('A1','Business data');assert.throws(()=>occupied.run(feed()),/reserved QA sync sheet/);assert.equal(occupied.workbook.writes.length,0);
+ const named=fixture();named.workbook.addNamedItem('_PS_QA_Approved',named.panels.getRange('A4:A5'),'User-owned');named.workbook.writes=[];assert.throws(()=>named.run(feed()),/reserved QA named range/);assert.equal(named.workbook.writes.length,0);
+});
+
+test('a stopped write does not leave an older approved list and the next run repairs its owned state',()=>{
+ const h=fixture();h.run(feed());h.workbook.failRuleAddOnSheet=h.elevation.name;const next=feed([row('P-2')],{revision:'b'.repeat(64)});
+ assert.throws(()=>h.run(next),/Synthetic Excel write interruption/);assert.deepEqual(values(h.workbook.getWorksheet(qaSheetName),'F7:F8'),[[''],['']]);h.workbook.failRuleAddOnSheet=null;assert.equal(h.run(next).changed,true);assert.deepEqual(values(h.workbook.getWorksheet(qaSheetName),'F7:F8'),[['P-2'],['']]);assert.equal(h.panels.formats.length,2);assert.equal(h.elevation.formats.length,1);
+});
+
+test('feed strings are written as literal text and the script has no external network or direct-fill operations',()=>{
+ const h=fixture(['=2+2','P-2']);h.run(feed([row('=2+2',true,{status:'=HYPERLINK("https://invalid")'})]));const qa=h.workbook.getWorksheet(qaSheetName);assert.equal(qa.cells.get('6:0'),"'=2+2");assert.equal(qa.cells.get('6:1'),"'=HYPERLINK(\"https://invalid\")");assert.equal(qa.cells.get('6:5'),"'=2+2");assert.doesNotMatch(source,/\bfetch\s*\(|\.Interior\b|setFormulaLocal\(/);assert.equal((source.match(/getFill\(\)\.setColor/g)||[]).length,1);assert.match(source,/format\.getCustom\(\)\.getFormat\(\)\.getFill\(\)\.setColor/);
+});

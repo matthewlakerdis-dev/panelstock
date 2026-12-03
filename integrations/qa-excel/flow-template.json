@@ -1,0 +1,76 @@
+{
+  "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "FeedUrl": { "type": "SecureString", "defaultValue": "__PROJECT_SCOPED_QA_FEED_URL__" },
+    "ExpectedProject": { "type": "String", "defaultValue": "__PANELSTOCK_PROJECT__" },
+    "CachePath": { "type": "String", "defaultValue": "/PanelStock-QA-Sync/__PROJECT_KEY__.json" },
+    "WorkbookLocation": { "type": "String", "defaultValue": "__SELECT_WORKBOOK_LOCATION__" },
+    "WorkbookLibrary": { "type": "String", "defaultValue": "__SELECT_DOCUMENT_LIBRARY__" },
+    "WorkbookId": { "type": "String", "defaultValue": "__SELECT_EXACT_WORKBOOK__" },
+    "ScriptId": { "type": "String", "defaultValue": "__SELECT_SAVED_OFFICE_SCRIPT__" }
+  },
+  "triggers": {
+    "Every_five_minutes": {
+      "type": "Recurrence",
+      "recurrence": { "frequency": "Minute", "interval": 5 },
+      "runtimeConfiguration": { "concurrency": { "runs": 1 } }
+    }
+  },
+  "actions": {
+    "Download_QA_feed": {
+      "type": "OpenApiConnection",
+      "inputs": {
+        "host": {
+          "apiId": "/providers/Microsoft.PowerApps/apis/shared_onedriveforbusiness",
+          "connectionName": "shared_onedriveforbusiness",
+          "operationId": "CopyFile"
+        },
+        "parameters": {
+          "source": "@parameters('FeedUrl')",
+          "destination": "@parameters('CachePath')",
+          "overwrite": true
+        }
+      },
+      "runAfter": {},
+      "runtimeConfiguration": { "secureData": { "properties": ["inputs", "outputs"] } }
+    },
+    "Read_QA_feed": {
+      "type": "OpenApiConnection",
+      "inputs": {
+        "host": {
+          "apiId": "/providers/Microsoft.PowerApps/apis/shared_onedriveforbusiness",
+          "connectionName": "shared_onedriveforbusiness",
+          "operationId": "GetFileContentByPath"
+        },
+        "parameters": {
+          "path": "@parameters('CachePath')",
+          "inferContentType": false
+        }
+      },
+      "runAfter": { "Download_QA_feed": ["Succeeded"] },
+      "runtimeConfiguration": { "secureData": { "properties": ["inputs", "outputs"] } }
+    },
+    "Colour_QA_panel_IDs": {
+      "type": "OpenApiConnection",
+      "inputs": {
+        "host": {
+          "apiId": "/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness",
+          "connectionName": "shared_excelonlinebusiness",
+          "operationId": "RunScriptProd"
+        },
+        "parameters": {
+          "source": "@parameters('WorkbookLocation')",
+          "drive": "@parameters('WorkbookLibrary')",
+          "file": "@parameters('WorkbookId')",
+          "scriptId": "@parameters('ScriptId')",
+          "ScriptParameters/qaJson": "@base64ToString(body('Read_QA_feed')?['$content'])",
+          "ScriptParameters/expectedProject": "@parameters('ExpectedProject')"
+        }
+      },
+      "runAfter": { "Read_QA_feed": ["Succeeded"] },
+      "runtimeConfiguration": { "secureData": { "properties": ["inputs"] } }
+    }
+  },
+  "outputs": {}
+}

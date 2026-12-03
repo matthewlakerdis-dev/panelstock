@@ -1,3 +1,4 @@
+import {buildQaExcelSetupBundle} from './qa-excel-setup.js';
 import {panelProgressClient} from '../generated/panel-progress-client.js';
 import {ADMIN_REPORT_IDS,buildAdminReport,productionAreaPdfFilename,supportsAdminReportPdf} from './admin-reports.js';
 import {trackerExportFailure} from './tracker-export-diagnostics.js';
@@ -125,6 +126,27 @@ export default {
     if(request.method==='GET' && (['/toolbox','/toolbox/','/safety','/swms','/sds'].includes(url.pathname)||(url.hostname==='safety.panelstockhq.com'&&url.pathname==='/')))return new Response(buildToolboxPage(),{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; font-src 'self' blob:; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"}});
     const store=env.INVENTORY.getByName(env.SITE_ID||'panelstock');
     try {
+      if(url.pathname.startsWith('/qa/excel/setup/')&&request.method==='GET'){
+        const access=await store.handle('/qa/excel/settings','GET',{},(request.headers.get('Authorization')||'').replace(/^Bearer\s+/i,''),request.headers.get('CF-Connecting-IP')||'unknown',app);
+        if(access.status!==200)return response(access.body,access.status,origin);
+        const match=url.pathname.match(/^\/qa\/excel\/setup\/([^/]+)$/);let project;
+        try{project=match&&decodeURIComponent(match[1]);}catch{}
+        if(!project||project.length>120)throw new HttpError(400,'Choose a saved project connection.');
+        const normalize=value=>String(value).trim().replace(/\s+/g,' ').toLocaleLowerCase('en-AU');
+        const connection=access.body.connections.find(value=>normalize(value.project)===normalize(project));
+        if(!connection)throw new HttpError(404,'Save this project’s workbook link before downloading its setup.');
+        const bytes=await buildQaExcelSetupBundle({project:connection.project,workbookUrl:connection.workbookUrl,feedUrl:url.origin+connection.feedPath});
+        const filename='QA_Excel_Setup_'+connection.project.replace(/[^a-zA-Z0-9._-]+/g,'_').slice(0,80)+'.zip';
+        return new Response(bytes,{headers:{...responseHeaders(origin),'Content-Type':'application/zip','Content-Disposition':'attachment; filename="'+filename+'"','Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
+      }
+      if(url.pathname.startsWith('/qa-excel/data/')){
+        if(!['GET','HEAD'].includes(request.method))return response({error:'Method not allowed'},405,origin);
+        const match=url.pathname.match(/^\/qa-excel\/data\/([a-f0-9]{64})$/);
+        const feed=match?await store.readPublicQaExcelFeed(match[1]):null;
+        const result=feed?response(feed,200,origin):response({error:'Not found'},404,origin),headers=new Headers(result.headers);
+        headers.set('Cache-Control','no-store');headers.set('Referrer-Policy','no-referrer');headers.set('X-Robots-Tag','noindex, nofollow');
+        return new Response(request.method==='HEAD'?null:result.body,{status:result.status,headers});
+      }
       if(request.method==='GET'&&url.pathname==='/panel-progress/client.js')return new Response(panelProgressClient,{headers:{'Content-Type':'application/javascript; charset=utf-8','Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'}});
       if(request.method==='GET'&&['/panel-progress','/panel-progress/'].includes(url.pathname))return new Response(null,{status:302,headers:{Location:env.SITE_ID==='panelstock'?'https://web.panelstockhq.com/?page=panel-progress':'/?page=panel-progress','Cache-Control':'no-store'}});
       if(env.GATE_COMPONENTS_ENABLED==='true'&&request.method==='GET'&&url.pathname.startsWith('/gate-progress')){
@@ -354,7 +376,7 @@ export default {
         if(typeof proof?.reason==='string'&&/^[a-z][a-z0-9_-]{0,63}$/.test(proof.reason))outgoing.headers.set('X-Stocktake-Reporting-Correction-Reason',proof.reason);
       }
       return outgoing;
-    }catch(error){const requestId=crypto.randomUUID();console.error('worker_request_failed',{path:url.pathname,name:error.name,requestId,...(url.pathname==='/cnc-tracker'?trackerExportFailure(error,trackerStage,env.CNC_PUBLIC_TOKEN):{})});const memoryLimit=!(error instanceof HttpError)&&/isolate.*memory limit|memory limit.*reset/i.test(String(error?.message||''));return response({ok:false,requestId,error:error instanceof HttpError?error.message:memoryLimit?'The server reached its memory limit while processing this request. No successful save was confirmed.':'Service unavailable; please retry',...(memoryLimit?{code:'SERVER_MEMORY_LIMIT'}:{})},error instanceof HttpError?error.status:503,origin);}
+    }catch(error){const requestId=crypto.randomUUID();console.error('worker_request_failed',{path:url.pathname.startsWith('/qa-excel/data/')?'/qa-excel/data/[redacted]':url.pathname,name:error.name,requestId,...(url.pathname==='/cnc-tracker'?trackerExportFailure(error,trackerStage,env.CNC_PUBLIC_TOKEN):{})});const memoryLimit=!(error instanceof HttpError)&&/isolate.*memory limit|memory limit.*reset/i.test(String(error?.message||''));return response({ok:false,requestId,error:error instanceof HttpError?error.message:memoryLimit?'The server reached its memory limit while processing this request. No successful save was confirmed.':'Service unavailable; please retry',...(memoryLimit?{code:'SERVER_MEMORY_LIMIT'}:{})},error instanceof HttpError?error.status:503,origin);}
   },
   async scheduled(event,env,ctx) {
     try{if(env.DATABASE_USAGE_MONITOR_ENABLED==='true')await runScheduledDatabaseMonitor(env);}catch{console.error('database_usage_monitor_failed');}
