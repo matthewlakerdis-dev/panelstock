@@ -19,7 +19,7 @@ export async function buildQaExcelSetupBundle({project,workbookUrl,feedUrl}){
   'This package prepares a five-minute cloud sync for this project workbook. The Microsoft flow must be created, tested and enabled with an authorised business account.','',
   'The flow definition is a reference, not a tenant-importable Power Automate package. Its Microsoft connection, workbook and saved-script IDs must be selected in the flow designer.','',
   'Save sync-qa-panels.ts in Excel on the web as an Office Script. Use the values in connection.json to configure the flow following FLOW_SETUP.md.','',
-  'Purple identifies factory QA approval. Existing Installed, On Truck and Failed QA statuses take priority. The script applies an overlay to panel IDs and leaves the workbook\'s VBA, business values and manual fills intact.','',
+  'Orange identifies factory QA approval. Existing Installed, On Truck and Failed QA statuses take priority. The script applies an overlay to panel IDs and leaves the workbook\'s VBA, business values and manual fills intact.','',
   'The first successful run binds the workbook to the selected project. A nonempty feed must match at least one exact tracker panel ID. Verify the selected workbook before enabling the schedule.','',
   'Keep this package within the project team. connection.json and flow-definition.reference.json contain the private read-only QA feed link.',''
  ].join('\n');

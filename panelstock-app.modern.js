@@ -17970,7 +17970,7 @@ function compareCncOrders(a, b) {
       h("h2",{className:"text-xl font-semibold text-slate-900"},"Spreadsheet sync"),
       h("p",{className:"mt-3 text-sm text-slate-600"},"Connect each project to its SharePoint or OneDrive workbook."),
       h("p",{className:"mt-2 text-sm text-slate-600"},"Cloud setup is required in Microsoft Power Automate before automatic updates can run."),
-      h("p",{className:"mt-2 text-sm text-slate-600"},"The cloud flow checks every five minutes while the workbook is closed. QA passed uses purple; Installed keeps its existing green."),
+      h("p",{className:"mt-2 text-sm text-slate-600"},"The cloud flow checks every five minutes while the workbook is closed. QA passed uses orange; Installed keeps its existing green."),
       !isAdmin?h("p",{role:"alert",className:"mt-4 text-sm text-red-700"},"Only an administrator can configure spreadsheet sync."):
         h("form",{onSubmit:save,className:"mt-5 space-y-4"},
           h("label",{className:"block text-sm font-semibold text-slate-700"},"Project",h("select",{value:project,disabled:loading||busy||downloading,onChange:event=>chooseProject(event.target.value),className:inputClass},h("option",{value:""},"Choose a project"),settings.projects.map(value=>h("option",{key:value,value},value)))),
