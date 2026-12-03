@@ -150,12 +150,56 @@ test('single panel dialog requires confirmation and disables it when no longer p
  const stale=flatten(render({...props,affectedPanels:[]}));
  assert.equal(stale.find(n=>n.type==='button'&&n.children==='Complete panel').disabled,true);
 });
+function singleCompletionFixture(panels,{variants,offcuts,transactions=[]}={}){
+ const writes=[],logs=[],toasts=[];let sequence=0;
+ const context={cncPanels:panels,username:'worker',variants:variants||[{id:'stock-1',sku:'SKU-1',qty:3,color:'White',material:'ACM',thickness:4,width:2400,height:1200}],offcuts:offcuts||[],transactions,
+  uid:()=>`single-${++sequence}`,genSku:()=>`OFF-${++sequence}`,
+  setCncPanels:next=>context.cncPanels=next,setVariants:next=>context.variants=next,setOffcuts:next=>context.offcuts=next,setTransactions:next=>context.transactions=next,
+  persist:next=>writes.push(next),logTxn:entry=>logs.push(entry),showToast:(message,tone)=>toasts.push({message,tone})};
+ const start=html.indexOf('    function completeCncPanel('),end=html.indexOf('    function completeCncSheet(',start),sandbox=vm.createContext(context);
+ vm.runInContext(handler+'\n'+html.slice(start,end),sandbox);
+ return {context,writes,logs,toasts,run:id=>vm.runInContext('completeCncPanel('+JSON.stringify(id)+')',sandbox),sheet:(order,sheet,offcut,project)=>vm.runInContext('completeCncSheet('+[order,sheet,offcut,project].map(value=>JSON.stringify(value)).join(',')+')',sandbox)};
+}
+const singlePanel=(id,patch={})=>({id,jobReference:'Project',orderNumber:'7',sheetNumber:'1',panelNumber:id.toUpperCase(),status:'pending',stockItemType:'variant',stockItemId:'stock-1',stockSku:'SKU-1',sheetWidth:2400,sheetHeight:1200,...patch});
+
 test('single completion changes only selected pending panel and ignores stale completion',()=>{
- const source=html.slice(html.indexOf('    function completeCncPanel('),html.indexOf('    function completeCncSheet('));
- const panels=[{id:'a',status:'pending',orderNumber:'7',sheetNumber:'1',panelNumber:'A1'},{id:'b',status:'pending',orderNumber:'7',sheetNumber:'1',panelNumber:'A2'}];
- let current=panels,writes=0,logs=0;
- const run=id=>vm.runInNewContext(source+';completeCncPanel('+JSON.stringify(id)+');',{cncPanels:current,username:'worker',setCncPanels:next=>current=next,persist:()=>writes++,logTxn:()=>logs++,showToast(){}});
- run('a');assert.equal(current[0].status,'completed');assert.equal(current[1],panels[1]);assert.equal(writes,1);assert.equal(logs,1);
- const stamp=current[0].completedAt;
- run('a');run('missing');assert.equal(writes,1);assert.equal(logs,1);assert.equal(current[0].completedAt,stamp);
+ const panels=[singlePanel('a'),singlePanel('b'),singlePanel('c',{status:'completed',completedAt:'old'})],fixture=singleCompletionFixture(panels);
+ fixture.run('b');const current=fixture.context.cncPanels;
+ assert.equal(fixture.writes.length,1);assert.equal(fixture.logs.length,0);assert.equal(current[0],panels[0]);assert.equal(current[0].status,'pending');assert.equal(current[1].status,'completed');assert.equal(current[1].completedBy,'worker');assert.equal(current[2],panels[2]);assert.equal(current[2].completedAt,'old');
+ assert.equal(fixture.context.variants[0].qty,2);assert.equal(fixture.context.transactions.filter(entry=>entry.type==='dispatch'&&entry.source==='cnc').length,1);
+ const stamp=current[1].completedAt;
+ fixture.run('b');fixture.run('c');fixture.run('missing');
+ assert.equal(fixture.writes.length,1);assert.equal(fixture.logs.length,0);assert.equal(fixture.context.cncPanels[1].completedAt,stamp);assert.equal(fixture.context.variants[0].qty,2);
+});
+
+test('individual cuts consume one sheet for siblings and a second sheet for the same printed ID in a later recut run',()=>{
+ const fixture=singleCompletionFixture([singlePanel('a'),singlePanel('b')]);
+ fixture.run('a');const originalStamp=fixture.context.cncPanels[0].completedAt;
+ assert.equal(fixture.context.cncPanels[1].status,'pending');assert.equal(fixture.context.variants[0].qty,2);
+ fixture.run('b');assert.equal(fixture.context.variants[0].qty,2);assert.equal(fixture.context.transactions.filter(entry=>entry.type==='dispatch'&&entry.source==='cnc').length,1);
+ fixture.context.cncPanels=fixture.context.cncPanels.map(panel=>panel.id==='a'?{...panel,cncUnusable:{requestId:'request'}}:panel).concat(singlePanel('recut',{panelNumber:'A',sheetNumber:'R-new-1',cncRecutRequestId:'request',cncRecutOf:'a'}));
+ fixture.run('recut');assert.equal(fixture.context.variants[0].qty,1);assert.equal(fixture.context.cncPanels.find(panel=>panel.id==='a').completedAt,originalStamp);assert.equal(fixture.context.cncPanels.find(panel=>panel.id==='recut').status,'completed');
+ const dispatches=fixture.context.transactions.filter(entry=>entry.type==='dispatch'&&entry.source==='cnc');assert.equal(dispatches.length,2);assert.deepEqual(Array.from(dispatches,entry=>entry.sheetNumber).sort(),['1','R-new-1']);assert.equal(fixture.toasts.some(value=>value.tone==='err'),false);
+});
+
+test('a consumed input offcut can disappear from stock while its remaining individual panel still completes',()=>{
+ const source={id:'offcut-1',sku:'OFFCUT-1',qty:1,color:'White',material:'ACM',thickness:4,width:2400,height:1200},parts=[singlePanel('a',{stockItemType:'offcut',stockItemId:source.id,stockSku:source.sku}),singlePanel('b',{stockItemType:'offcut',stockItemId:source.id,stockSku:source.sku})],fixture=singleCompletionFixture(parts,{variants:[],offcuts:[source]});
+ fixture.run('a');assert.equal(fixture.context.offcuts.length,0);assert.equal(fixture.context.cncPanels[1].status,'pending');
+ fixture.run('b');assert.equal(fixture.context.offcuts.length,0);assert.equal(fixture.context.cncPanels[1].status,'completed');assert.equal(fixture.writes.length,2);assert.equal(fixture.context.transactions.filter(entry=>entry.type==='dispatch'&&entry.source==='cnc').length,1);assert.equal(fixture.toasts.some(value=>value.tone==='err'),false);
+ const marker={transactionId:'cut-at-CNC',stock:{...source,qty:undefined}},saved=singleCompletionFixture([singlePanel('bad',{status:'completed',completedAt:'old',stockItemType:'offcut',stockItemId:source.id,stockSku:source.sku,cncUnusable:{requestId:'r'},cncStockConsumed:marker}),singlePanel('good',{stockItemType:'offcut',stockItemId:source.id,stockSku:source.sku,cncStockConsumed:marker})],{variants:[],offcuts:[]});
+ saved.run('good');assert.equal(saved.context.cncPanels[1].status,'completed');assert.equal(saved.context.offcuts.length,0);assert.equal(saved.context.transactions.some(entry=>entry.type==='dispatch'),false);assert.equal(saved.toasts.some(value=>value.tone==='err'),false);
+});
+
+test('remaining-part offcuts include previously cut gross area and retained legacy aggregate area exactly once',()=>{
+ const old=singlePanel('cut',{status:'completed',completedAt:'2026-12-01T00:00:00.000Z',completedBy:'earlier-worker',offcutOutcome:'none',totalPanelArea:2.6}),pending=singlePanel('pending',{totalPanelArea:0.1}),fixture=singleCompletionFixture([old,pending]);
+ fixture.sheet('7','1',{confirmed:true,offcuts:[{length:600,width:600}]},'Project');
+ assert.equal(fixture.writes.length,0);assert.equal(fixture.context.cncPanels[1].status,'pending');assert.equal(fixture.context.offcuts.length,0);assert.match(fixture.toasts.at(-1).message,/panels and saved offcuts exceed/);
+ fixture.sheet('7','1',{confirmed:true,offcuts:[{length:300,width:500}]},'Project');
+ assert.equal(fixture.writes.length,1);assert.equal(fixture.context.cncPanels[0],old);assert.equal(fixture.context.cncPanels[1].status,'completed');assert.equal(fixture.context.offcuts.length,1);assert.equal(fixture.context.variants[0].qty,3);assert.equal(fixture.context.transactions.some(entry=>entry.type==='dispatch'),false);
+
+ const marker={transactionId:'legacy-cut',stock:{id:'stock-1',sku:'SKU-1',color:'White',material:'ACM',thickness:4,width:2400,height:1200}},aggregate=singlePanel('aggregate',{panelNumber:'A, B',status:'completed',completedAt:'2026-12-01T00:00:00.000Z',totalPanelArea:2.6,cncRecutAggregate:{childIds:['a','b']}}),legacy=singleCompletionFixture([aggregate,singlePanel('a',{status:'completed',completedAt:'2026-12-01T00:00:00.000Z',totalPanelArea:0.8,cncRecutPartOf:'aggregate',cncRecutPartIndex:0,cncStockConsumed:marker}),singlePanel('b',{totalPanelArea:0.9,cncRecutPartOf:'aggregate',cncRecutPartIndex:1,cncStockConsumed:marker})]);
+ legacy.sheet('7','1',{confirmed:true,offcuts:[{length:600,width:600}]},'Project');
+ assert.equal(legacy.writes.length,0);assert.equal(legacy.context.cncPanels[2].status,'pending');assert.match(legacy.toasts.at(-1).message,/panels and saved offcuts exceed/);
+ legacy.sheet('7','1',{confirmed:true,offcuts:[{length:200,width:100}]},'Project');
+ assert.equal(legacy.writes.length,1);assert.equal(legacy.context.cncPanels[0],aggregate);assert.equal(legacy.context.cncPanels[2].status,'completed');assert.equal(legacy.context.offcuts.length,1);assert.equal(legacy.context.variants[0].qty,3);assert.equal(legacy.context.transactions.some(entry=>entry.type==='dispatch'),false);
 });

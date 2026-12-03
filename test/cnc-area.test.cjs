@@ -9,7 +9,7 @@ function importPage(quantity=1){
   const submit=html.slice(start,html.indexOf('    return h(',start));
   vm.runInNewContext(normalizers+submit+';submit();',{
     pages:[{page:1,orderNumber:'Order 07',jobReference:'QA Job',sheetNumber:'1',panelNumbers:'21, 22',draftKeys:['area-panel-21','area-panel-22'],quantity,stockItemType:'variant',stockItemId:'stock',stockSku:'QA',sheetWidth:4000,sheetHeight:1500,panelArea:4.2,offcutRows:[]}],
-    project:{name:'QA Job',selected:true},areaInputs:{},areaSession:{current:{active:true,version:0,keys:new Set(),values:{}}},cncPanels:[],busy:false,saving:{current:false},stickerState:{attached:false,ready:true,review:null},setError:value=>error=value,onSave:rows=>saved=JSON.parse(JSON.stringify(rows)),onClose:()=>closed=true
+    project:{name:'QA Job',selected:true},recutContext:null,recutService:null,recutMatches:{},setBusy(){},onRefreshRecutContext(){},areaInputs:{},areaSession:{current:{active:true,version:0,keys:new Set(),values:{}}},cncPanels:[],busy:false,saving:{current:false},stickerState:{attached:false,ready:true,review:null},setError:value=>error=value,onSave:rows=>saved=JSON.parse(JSON.stringify(rows)),onClose:()=>closed=true
   });
   assert.equal(error,undefined);assert.equal(closed,true);return saved;
 }
