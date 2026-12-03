@@ -56,7 +56,7 @@ const QA_NAME_PREFIX = '_PS_QA_';
 const QA_APPROVED = QA_NAME_PREFIX + 'Approved';
 const QA_PANEL_IDS = QA_NAME_PREFIX + 'PanelIDs';
 const QA_BLOCKED = QA_NAME_PREFIX + 'Blocked';
-const QA_FILL = '#FFA500';
+const QA_FILL = '#FFC000'; // Matches B4 in the elevation sheets' orange legend.
 const QA_FONT = '#000000';
 
 function normalized(value: string): string {
@@ -254,7 +254,7 @@ function main(workbook: ExcelScript.Workbook, qaJson: string, expectedProject: s
   }
   const rulesPresent = formats.length === plans.length && plans.every(plan => formats.some(entry => entry.sheetName === plan.sheetName &&
     entry.formula === formula(plan.anchor) && canonicalAddresses(entry.address) === canonicalAddresses(plan.address) &&
-    [QA_FILL, QA_FILL.slice(1), 'ORANGE'].includes(String(entry.fill).trim().toUpperCase()) &&
+    [QA_FILL, QA_FILL.slice(1)].includes(String(entry.fill).trim().toUpperCase()) &&
     [QA_FONT, QA_FONT.slice(1), 'BLACK'].includes(String(entry.font).trim().toUpperCase())));
   const result: SyncResult = { project: expectedProject, changed: false, panelCount: panelIds.size,
     matchedPanelCount: matchedIds.length, approvedPanelCount: approvedIds.length,
