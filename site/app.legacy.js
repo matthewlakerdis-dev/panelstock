@@ -804,7 +804,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function _persistCloudDraft() {
     _persistCloudDraft = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee13() {
-      var draft, owner, version, selected, order, result, remember, _iterator7, _step7, _loop5, _t14;
+      var draft, owner, version, selected, order, result, remember, _iterator8, _step8, _loop5, _t14;
       return _regenerator().w(function (_context14) {
         while (1) switch (_context14.p = _context14.n) {
           case 0:
@@ -840,14 +840,14 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
               if (!writeDraft()) throw Error(draftNotice);
             };
             remember();
-            _iterator7 = _createForOfIteratorHelper(draft.attachments || []);
+            _iterator8 = _createForOfIteratorHelper(draft.attachments || []);
             _context14.p = 3;
             _loop5 = /*#__PURE__*/_regenerator().m(function _loop5() {
               var metadata, file, data;
               return _regenerator().w(function (_context13) {
                 while (1) switch (_context13.n) {
                   case 0:
-                    metadata = _step7.value;
+                    metadata = _step8.value;
                     if (!result.draft.attachments.some(function (file) {
                       return file.id === metadata.id;
                     })) {
@@ -891,9 +891,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
                 }
               }, _loop5);
             });
-            _iterator7.s();
+            _iterator8.s();
           case 4:
-            if ((_step7 = _iterator7.n()).done) {
+            if ((_step8 = _iterator8.n()).done) {
               _context14.n = 7;
               break;
             }
@@ -913,10 +913,10 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
           case 8:
             _context14.p = 8;
             _t14 = _context14.v;
-            _iterator7.e(_t14);
+            _iterator8.e(_t14);
           case 9:
             _context14.p = 9;
-            _iterator7.f();
+            _iterator8.f();
             return _context14.f(9);
           case 10:
             _context14.n = 11;
@@ -995,7 +995,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function _openCloudDraft() {
     _openCloudDraft = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee15(id) {
-      var owner, version, local, saved, files, _iterator8, _step8, metadata, _result, restored, _t16, _t17, _t18;
+      var owner, version, local, saved, files, _iterator9, _step9, metadata, _result, restored, _t16, _t17, _t18;
       return _regenerator().w(function (_context16) {
         while (1) switch (_context16.p = _context16.n) {
           case 0:
@@ -1038,15 +1038,15 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
           case 7:
             saved = _context16.v.draft;
             files = [];
-            _iterator8 = _createForOfIteratorHelper(saved.attachments);
+            _iterator9 = _createForOfIteratorHelper(saved.attachments);
             _context16.p = 8;
-            _iterator8.s();
+            _iterator9.s();
           case 9:
-            if ((_step8 = _iterator8.n()).done) {
+            if ((_step9 = _iterator9.n()).done) {
               _context16.n = 12;
               break;
             }
-            metadata = _step8.value;
+            metadata = _step9.value;
             _context16.n = 10;
             return draftApi('/' + id + '/files/' + metadata.id);
           case 10:
@@ -1067,10 +1067,10 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
           case 13:
             _context16.p = 13;
             _t16 = _context16.v;
-            _iterator8.e(_t16);
+            _iterator9.e(_t16);
           case 14:
             _context16.p = 14;
-            _iterator8.f();
+            _iterator9.f();
             return _context16.f(14);
           case 15:
             _context16.n = 16;
@@ -2229,7 +2229,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function _disconnectSitePush() {
     _disconnectSitePush = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee27(token) {
-      var version, safe, registration, subscription, _iterator9, _step9, notification, _t32, _t33, _t34, _t35;
+      var version, safe, registration, subscription, _iterator0, _step0, notification, _t32, _t33, _t34, _t35;
       return _regenerator().w(function (_context28) {
         while (1) switch (_context28.p = _context28.n) {
           case 0:
@@ -2305,15 +2305,15 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             _context28.n = 12;
             return registration.getNotifications();
           case 12:
-            _iterator9 = _t33(_context28.v);
+            _iterator0 = _t33(_context28.v);
             _context28.p = 13;
-            _iterator9.s();
+            _iterator0.s();
           case 14:
-            if ((_step9 = _iterator9.n()).done) {
+            if ((_step0 = _iterator0.n()).done) {
               _context28.n = 17;
               break;
             }
-            notification = _step9.value;
+            notification = _step0.value;
             if (safe()) {
               _context28.n = 15;
               break;
@@ -2330,10 +2330,10 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
           case 18:
             _context28.p = 18;
             _t34 = _context28.v;
-            _iterator9.e(_t34);
+            _iterator0.e(_t34);
           case 19:
             _context28.p = 19;
-            _iterator9.f();
+            _iterator0.f();
             return _context28.f(19);
           case 20:
             _context28.n = 22;
@@ -5139,7 +5139,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function _saveReceipt() {
     _saveReceipt = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee46(event) {
-      var version, owner, draft, form, invalid, details, _form$querySelector9, canvas, _iterator0, _step0, control, body, file, response, _result16, _t52, _t53, _t54, _t55, _t56;
+      var version, owner, draft, form, invalid, details, _form$querySelector9, canvas, _iterator1, _step1, control, body, file, response, _result16, _t52, _t53, _t54, _t55, _t56;
       return _regenerator().w(function (_context47) {
         while (1) switch (_context47.p = _context47.n) {
           case 0:
@@ -5202,16 +5202,16 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             return _context47.a(2);
           case 5:
             receiptSaving = true;
-            _iterator0 = _createForOfIteratorHelper(form.querySelectorAll('input,select,textarea,button'));
+            _iterator1 = _createForOfIteratorHelper(form.querySelectorAll('input,select,textarea,button'));
             try {
-              for (_iterator0.s(); !(_step0 = _iterator0.n()).done;) {
-                control = _step0.value;
+              for (_iterator1.s(); !(_step1 = _iterator1.n()).done;) {
+                control = _step1.value;
                 control.disabled = true;
               }
             } catch (err) {
-              _iterator0.e(err);
+              _iterator1.e(err);
             } finally {
-              _iterator0.f();
+              _iterator1.f();
             }
             _context47.p = 6;
             body = _objectSpread(_objectSpread({}, draft), {}, {
@@ -7290,7 +7290,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   function _reattachSubmissionFile() {
     _reattachSubmissionFile = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee63(event) {
       var _packet$attachments, _input$files;
-      var input, packet, index, file, owner, version, previous, replacement, key, stored, saved, existing, _iterator1, _step1, item, previousError, _t71, _t72, _t73;
+      var input, packet, index, file, owner, version, previous, replacement, key, stored, saved, existing, _iterator10, _step10, item, previousError, _t71, _t72, _t73;
       return _regenerator().w(function (_context64) {
         while (1) switch (_context64.p = _context64.n) {
           case 0:
@@ -7326,16 +7326,16 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             existing = new Map((packet.order.attachments || []).map(function (item) {
               return [item.id, item];
             }));
-            _iterator1 = _createForOfIteratorHelper(packet.attachments);
+            _iterator10 = _createForOfIteratorHelper(packet.attachments);
             try {
-              for (_iterator1.s(); !(_step1 = _iterator1.n()).done;) {
-                item = _step1.value;
+              for (_iterator10.s(); !(_step10 = _iterator10.n()).done;) {
+                item = _step10.value;
                 existing.set(item.id, item);
               }
             } catch (err) {
-              _iterator1.e(err);
+              _iterator10.e(err);
             } finally {
-              _iterator1.f();
+              _iterator10.f();
             }
             existing.delete(previous.id);
             validateOrderFiles([replacement], _toConsumableArray(existing.values()));
@@ -7489,7 +7489,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   function _reconcileSubmissionFiles() {
     _reconcileSubmissionFiles = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee65(packet, current, persist) {
       var _result$order;
-      var response, result, _iterator10, _step10, _loop6, _t75;
+      var response, result, _iterator11, _step11, _loop6, _t75;
       return _regenerator().w(function (_context67) {
         while (1) switch (_context67.p = _context67.n) {
           case 0:
@@ -7515,14 +7515,14 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             throw Error('The saved order could not be checked.');
           case 4:
             packet.order = result.order;
-            _iterator10 = _createForOfIteratorHelper(packet.attachments || []);
+            _iterator11 = _createForOfIteratorHelper(packet.attachments || []);
             _context67.p = 5;
             _loop6 = /*#__PURE__*/_regenerator().m(function _loop6() {
               var file, saved, error;
               return _regenerator().w(function (_context66) {
                 while (1) switch (_context66.n) {
                   case 0:
-                    file = _step10.value;
+                    file = _step11.value;
                     saved = (result.order.attachments || []).find(function (value) {
                       return value.id === file.id;
                     });
@@ -7546,9 +7546,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
                 }
               }, _loop6);
             });
-            _iterator10.s();
+            _iterator11.s();
           case 6:
-            if ((_step10 = _iterator10.n()).done) {
+            if ((_step11 = _iterator11.n()).done) {
               _context67.n = 9;
               break;
             }
@@ -7568,10 +7568,10 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
           case 10:
             _context67.p = 10;
             _t75 = _context67.v;
-            _iterator10.e(_t75);
+            _iterator11.e(_t75);
           case 11:
             _context67.p = 11;
-            _iterator10.f();
+            _iterator11.f();
             return _context67.f(11);
           case 12:
             persist();
@@ -7682,7 +7682,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function _flush() {
     _flush = _asyncToGenerator(/*#__PURE__*/_regenerator().m(function _callee67(packetId, fileId) {
-      var owner, version, queue, retainedDraft, completed, urgentCompleted, lastError, current, persist, _iterator11, _step11, _loop7, _ret, _t84, _t85;
+      var owner, version, queue, retainedDraft, completed, urgentCompleted, lastError, current, persist, _iterator12, _step12, _loop7, _ret, _t84, _t85;
       return _regenerator().w(function (_context70) {
         while (1) switch (_context70.p = _context70.n) {
           case 0:
@@ -7715,14 +7715,14 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
               }
             };
             _context70.p = 3;
-            _iterator11 = _createForOfIteratorHelper(queue);
+            _iterator12 = _createForOfIteratorHelper(queue);
             _context70.p = 4;
             _loop7 = /*#__PURE__*/_regenerator().m(function _loop7() {
-              var packet, step, activeFile, _result26$order, _result26, _iterator12, _step12, _result28$attachment, metadata, _file, error, data, _response2, _result28, response, _result27, index, _t78, _t79, _t80, _t81, _t82, _t83;
+              var packet, step, activeFile, _result26$order, _result26, _iterator13, _step13, _result28$attachment, metadata, _file, error, data, _response2, _result28, response, _result27, index, _t78, _t79, _t80, _t81, _t82, _t83;
               return _regenerator().w(function (_context69) {
                 while (1) switch (_context69.p = _context69.n) {
                   case 0:
-                    packet = _step11.value;
+                    packet = _step12.value;
                     current();
                     if (!(fileId && !(packet.attachments || []).some(function (file) {
                       return file.id === fileId && !file.uploaded;
@@ -7772,15 +7772,15 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
                   case 6:
                     delete packet.error;
                     step = 'file';
-                    _iterator12 = _createForOfIteratorHelper(packet.attachments || []);
+                    _iterator13 = _createForOfIteratorHelper(packet.attachments || []);
                     _context69.p = 7;
-                    _iterator12.s();
+                    _iterator13.s();
                   case 8:
-                    if ((_step12 = _iterator12.n()).done) {
+                    if ((_step13 = _iterator13.n()).done) {
                       _context69.n = 19;
                       break;
                     }
-                    metadata = _step12.value;
+                    metadata = _step13.value;
                     if (!(metadata.uploaded || fileId && metadata.id !== fileId)) {
                       _context69.n = 9;
                       break;
@@ -7863,10 +7863,10 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
                   case 20:
                     _context69.p = 20;
                     _t79 = _context69.v;
-                    _iterator12.e(_t79);
+                    _iterator13.e(_t79);
                   case 21:
                     _context69.p = 21;
-                    _iterator12.f();
+                    _iterator13.f();
                     return _context69.f(21);
                   case 22:
                     if (!(packet.attachments || []).some(function (file) {
@@ -8007,9 +8007,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
                 }
               }, _loop7, null, [[38, 39], [33, 34], [28, 30], [7, 20, 21, 22], [2, 37, 41, 42]]);
             });
-            _iterator11.s();
+            _iterator12.s();
           case 5:
-            if ((_step11 = _iterator11.n()).done) {
+            if ((_step12 = _iterator12.n()).done) {
               _context70.n = 9;
               break;
             }
@@ -8036,10 +8036,10 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
           case 10:
             _context70.p = 10;
             _t84 = _context70.v;
-            _iterator11.e(_t84);
+            _iterator12.e(_t84);
           case 11:
             _context70.p = 11;
-            _iterator11.f();
+            _iterator12.f();
             return _context70.f(11);
           case 12:
             current();
@@ -8256,66 +8256,87 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     }).join(''), "</select></label><label class=\"wide\" data-other-type style=\"display:none\"><span>Please specify <span class=\"site-required\" aria-hidden=\"true\">*</span></span><input name=\"orderTypeOther\" pattern=\".*\\S.*\" maxlength=\"80\" placeholder=\"e.g. Safety signage\"></label><label class=\"wide\" data-gate-villa hidden>Villa <span class=\"site-required\" aria-hidden=\"true\">*</span><input name=\"villa\" maxlength=\"100\" pattern=\".*\\S.*\"></label><label class=\"wide\" data-gate-colour hidden>Colour <span class=\"site-required\" aria-hidden=\"true\">*</span><select name=\"colour\"><option value=\"\">Select a colour</option><option value=\"Spruce\">Spruce</option><option value=\"Norwegian Beech\">Norwegian Beech</option></select><small>Added to the end of each item description.</small></label><label class=\"wide\" data-panel-details hidden><span>Location <span data-location-required class=\"site-required\" aria-hidden=\"true\" hidden>*</span></span><input name=\"location\" maxlength=\"300\" pattern=\".*\\S.*\"></label></div></section><section class=\"site-form-section\"><h3>Site contact</h3><div class=\"grid\"><label><span>Site contact <span class=\"site-required\" aria-hidden=\"true\">*</span></span><input name=\"siteContact\" pattern=\".*\\S.*\" maxlength=\"100\" value=\"").concat(esc(defaults.siteContact || ''), "\" required></label><label><span>Phone <span class=\"site-required\" aria-hidden=\"true\">*</span></span><input name=\"phone\" pattern=\".*\\S.*\" type=\"tel\" inputmode=\"tel\" maxlength=\"40\" value=\"").concat(esc(defaults.phone || ''), "\" required></label></div></section><section class=\"site-form-section\"><h3>Requested delivery</h3><label class=\"site-urgent-choice\"><input type=\"checkbox\" name=\"urgent\">Urgent order \u2014 override minimum lead time</label><div class=\"site-requested-dates\"><label><span>Requested delivery date <span class=\"site-required\" aria-hidden=\"true\">*</span></span><input name=\"requestedDeliveryDate\" type=\"hidden\" value=\"\"><button class=\"date-trigger\" data-date-picker type=\"button\"><span>Choose date</span><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><rect x=\"3\" y=\"5\" width=\"18\" height=\"16\" rx=\"2\"></rect><path d=\"M16 3v4M8 3v4M3 10h18\"></path><path d=\"M8 14h.01M12 14h.01M16 14h.01M8 17h.01M12 17h.01\"></path></svg></button></label><label>Requested delivery time<input name=\"requestedDeliveryTime\" type=\"time\"></label></div><p data-lead-time-hint role=\"status\" hidden></p></section><section class=\"site-form-section\"><h3>Notes</h3><label class=\"wide\">Notes<textarea name=\"notes\" aria-label=\"Notes\" maxlength=\"300\" rows=\"2\"></textarea></label><input type=\"hidden\" name=\"locationNotes\"><p data-legacy-order-notes hidden></p></section>").concat(projects.length ? '' : '<div class="notice">No projects are available yet. Ask an administrator to add one on Web.</div>', "<div class=\"items\"><h3>Items <span class=\"site-required\" aria-hidden=\"true\">*</span></h3><div class=\"site-item-labels\"><span>Qty <span class=\"site-required\" aria-hidden=\"true\">*</span></span><span>Description <span class=\"site-required\" aria-hidden=\"true\">*</span></span></div></div><button data-add type=\"button\" class=\"site-add-item\">Add item</button><section class=\"order-attachments\"><h3>Files and photos</h3><small>Up to 10 files \xB7 10 MB each \xB7 25 MB total</small><div class=\"order-upload-actions\"><label class=\"order-upload-button order-upload-primary\"><svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 16V3m-5 5 5-5 5 5M4 16v5h16v-5\"/></svg>Choose files<input aria-label=\"Choose order files\" type=\"file\" multiple data-order-files></label><label class=\"order-upload-button\"><svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M14 4h-4l-2 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-4z\"/><circle cx=\"12\" cy=\"13\" r=\"4\"/></svg>Take photo<input aria-label=\"Take order photo\" type=\"file\" accept=\"image/*\" capture=\"environment\" data-order-files></label></div><p data-file-error role=\"alert\"></p><div data-selected-order-files></div></section><div class=\"actions site-order-submit\"><button type=\"button\" data-save-cloud-draft ").concat(busy ? 'disabled' : '', ">Save draft</button><button type=\"button\" data-discard-draft>Discard draft</button><button class=\"primary\" type=\"submit\" ").concat(projects.length ? '' : 'disabled', ">Submit request</button></div></form>");
   }
   function cncView() {
+    var state = function state(panel) {
+      return panel.cncRecutAggregate ? 'history' : panel.cncUnusable ? 'unusable' : panel.status === 'completed' ? 'completed' : 'pending';
+    };
     var sorted = _toConsumableArray(cncPanels).sort(function (a, b) {
-        return String(a.jobReference || '').localeCompare(String(b.jobReference || ''), 'en', {
-          numeric: true
-        }) || String(a.orderNumber || '').localeCompare(String(b.orderNumber || ''), 'en', {
-          numeric: true
-        }) || String(a.sheetNumber || '').localeCompare(String(b.sheetNumber || ''), 'en', {
-          numeric: true
-        }) || String(a.panelNumber || '').localeCompare(String(b.panelNumber || ''), 'en', {
-          numeric: true
-        });
-      }),
-      pending = sorted.filter(function (panel) {
-        return panel.status !== 'completed';
-      }).length,
-      completed = sorted.length - pending,
-      q = cncQuery.trim().toLowerCase(),
-      filtered = sorted.filter(function (panel) {
-        return (cncFilter === 'all' || (panel.status === 'completed' ? 'completed' : 'pending') === cncFilter) && (!q || [panel.orderNumber, panel.jobReference, panel.sheetNumber, panel.panelNumber].join(' ').toLowerCase().includes(q));
-      }),
-      jobs = new Map();
-    var _iterator5 = _createForOfIteratorHelper(filtered),
+      return String(a.jobReference || '').localeCompare(String(b.jobReference || ''), 'en', {
+        numeric: true
+      }) || String(a.orderNumber || '').localeCompare(String(b.orderNumber || ''), 'en', {
+        numeric: true
+      }) || String(a.sheetNumber || '').localeCompare(String(b.sheetNumber || ''), 'en', {
+        numeric: true
+      }) || String(a.panelNumber || '').localeCompare(String(b.panelNumber || ''), 'en', {
+        numeric: true
+      });
+    });
+    var counts = {
+      pending: 0,
+      completed: 0,
+      unusable: 0,
+      history: 0
+    };
+    var _iterator5 = _createForOfIteratorHelper(sorted),
       _step5;
     try {
       for (_iterator5.s(); !(_step5 = _iterator5.n()).done;) {
         var panel = _step5.value;
-        var job = panel.jobReference || 'No job reference',
-          order = panel.orderNumber || 'No order';
-        if (!jobs.has(job)) jobs.set(job, new Map());
-        if (!jobs.get(job).has(order)) jobs.get(job).set(order, []);
-        jobs.get(job).get(order).push(panel);
+        counts[state(panel)]++;
       }
     } catch (err) {
       _iterator5.e(err);
     } finally {
       _iterator5.f();
     }
+    var q = cncQuery.trim().toLowerCase(),
+      filtered = sorted.filter(function (panel) {
+        return (cncFilter === 'all' ? state(panel) !== 'history' : state(panel) === cncFilter) && (!q || [panel.orderNumber, panel.jobReference, panel.sheetNumber, panel.panelNumber].join(' ').toLowerCase().includes(q));
+      }),
+      jobs = new Map();
+    var _iterator6 = _createForOfIteratorHelper(filtered),
+      _step6;
+    try {
+      for (_iterator6.s(); !(_step6 = _iterator6.n()).done;) {
+        var _panel = _step6.value;
+        var job = _panel.jobReference || 'No job reference',
+          order = _panel.orderNumber || 'No order';
+        if (!jobs.has(job)) jobs.set(job, new Map());
+        if (!jobs.get(job).has(order)) jobs.get(job).set(order, []);
+        jobs.get(job).get(order).push(_panel);
+      }
+    } catch (err) {
+      _iterator6.e(err);
+    } finally {
+      _iterator6.f();
+    }
     var groups = _toConsumableArray(jobs).map(function (_ref26) {
       var _ref27 = _slicedToArray(_ref26, 2),
         job = _ref27[0],
         jobOrders = _ref27[1];
       var jobCount = _toConsumableArray(jobOrders.values()).reduce(function (count, rows) {
-        return count + rows.length;
-      }, 0);
-      return "<details class=\"cnc-job\" data-cnc-key=\"job:".concat(esc(job), "\" ").concat(cncExpanded.has('job:' + job) || q ? 'open' : '', "><summary><strong>").concat(esc(job), "</strong><span>").concat(jobCount, " panel").concat(jobCount === 1 ? '' : 's', "</span><b>\u203A</b></summary><div>").concat(_toConsumableArray(jobOrders).map(function (_ref28) {
+          return count + rows.length;
+        }, 0),
+        history = cncFilter === 'history';
+      return "<details class=\"cnc-job\" data-cnc-key=\"job:".concat(esc(job), "\" ").concat(cncExpanded.has('job:' + job) || q ? 'open' : '', "><summary><strong>").concat(esc(job), "</strong><span>").concat(jobCount, " ").concat(history ? 'original record' : 'panel').concat(jobCount === 1 ? '' : 's', "</span><b>\u203A</b></summary><div>").concat(_toConsumableArray(jobOrders).map(function (_ref28) {
         var _ref29 = _slicedToArray(_ref28, 2),
           order = _ref29[0],
           rows = _ref29[1];
         var done = rows.filter(function (panel) {
-            return panel.status === 'completed';
+            return state(panel) === 'completed';
           }).length,
           key = 'order:' + job + '|' + order,
           sheets = new Set(rows.map(function (panel) {
             return String(panel.sheetNumber || '');
           })).size;
-        return "<details class=\"cnc-order\" data-cnc-key=\"".concat(esc(key), "\" ").concat(cncExpanded.has(key) || q ? 'open' : '', "><summary><span class=\"cnc-order-icon\">\u25A6</span><span class=\"cnc-order-name\"><strong>Order ").concat(esc(order), "</strong><small>").concat(sheets, " sheet").concat(sheets === 1 ? '' : 's', " \xB7 ").concat(rows.length, " panel").concat(rows.length === 1 ? '' : 's', "</small></span><span class=\"cnc-progress\"><strong>").concat(done, "/").concat(rows.length, "</strong><small>complete</small></span><b>\u203A</b></summary><div class=\"cnc-panels\">").concat(rows.map(function (panel) {
-          return "<article><div><span>Sheet ".concat(esc(panel.sheetNumber || '—'), " \xB7 Panel ").concat(esc(panel.panelNumber || '—'), "</span><em class=\"").concat(panel.status === 'completed' ? 'done' : '', "\">").concat(panel.status === 'completed' ? 'Completed' : 'Pending', "</em></div>").concat(panel.status === 'completed' && panel.completedAt ? "<small>Completed ".concat(esc(new Date(panel.completedAt).toLocaleString('en-AU'))).concat(panel.completedBy ? " by ".concat(esc(panel.completedBy)) : '', "</small>") : '', "</article>");
+        return "<details class=\"cnc-order\" data-cnc-key=\"".concat(esc(key), "\" ").concat(cncExpanded.has(key) || q ? 'open' : '', "><summary><span class=\"cnc-order-icon\">\u25A6</span><span class=\"cnc-order-name\"><strong>Order ").concat(esc(order), "</strong><small>").concat(sheets, " sheet").concat(sheets === 1 ? '' : 's', " \xB7 ").concat(rows.length, " ").concat(history ? 'original record' : 'panel').concat(rows.length === 1 ? '' : 's', "</small></span><span class=\"cnc-progress\"><strong>").concat(history ? 'History' : done + '/' + rows.length, "</strong><small>").concat(history ? 'original records' : 'complete', "</small></span><b>\u203A</b></summary><div class=\"cnc-panels\">").concat(rows.map(function (panel) {
+          var outcome = state(panel),
+            label = outcome === 'unusable' ? 'Unusable · recut requested' : outcome === 'history' ? 'Original cutting history' : outcome === 'completed' ? 'Completed' : 'Pending',
+            style = outcome === 'unusable' ? 'background:#fee2e2;color:#991b1b' : outcome === 'history' ? 'background:#e2e8f0;color:#475569' : '';
+          return "<article><div><span>Sheet ".concat(esc(panel.sheetNumber || '—'), " \xB7 ").concat(outcome === 'history' ? 'Original record' : 'Panel', " ").concat(esc(panel.panelNumber || '—'), "</span><em class=\"").concat(outcome === 'completed' ? 'done' : outcome === 'unusable' ? 'unusable' : outcome === 'history' ? 'history' : '', "\"").concat(style ? ' style="' + style + '"' : '', ">").concat(label, "</em></div>").concat(panel.completedAt ? "<small>".concat(outcome === 'completed' ? 'Completed' : 'Cut', " ").concat(esc(new Date(panel.completedAt).toLocaleString('en-AU'))).concat(panel.completedBy ? " by ".concat(esc(panel.completedBy)) : '', "</small>") : '', "</article>");
         }).join(''), "</div></details>");
       }).join(''), "</div></details>");
     }).join('');
-    return "<section class=\"cnc-tracker\"><div class=\"cnc-heading\"><div><h2>CNC Tracker</h2><span>Read-only live view</span></div><button data-refresh>Refresh</button></div>".concat(message ? "<div class=\"notice\">".concat(esc(message), "</div>") : '', "<label class=\"cnc-search\"><span>\u2315</span><input data-cnc-search type=\"search\" value=\"").concat(esc(cncQuery), "\" placeholder=\"Search order, job, sheet or panel\u2026\" aria-label=\"Search CNC schedule\"></label><div class=\"cnc-pills\">").concat([['all', 'All', sorted.length], ['pending', 'Pending', pending], ['completed', 'Completed', completed]].map(function (_ref30) {
+    return "<section class=\"cnc-tracker\"><div class=\"cnc-heading\"><div><h2>CNC Tracker</h2><span>Read-only live view</span></div><button data-refresh>Refresh</button></div>".concat(message ? "<div class=\"notice\">".concat(esc(message), "</div>") : '', "<label class=\"cnc-search\"><span>\u2315</span><input data-cnc-search type=\"search\" value=\"").concat(esc(cncQuery), "\" placeholder=\"Search order, job, sheet or panel\u2026\" aria-label=\"Search CNC schedule\"></label><div class=\"cnc-pills\">").concat([['all', 'All', sorted.length - counts.history], ['pending', 'Pending', counts.pending], ['completed', 'Completed', counts.completed], ['unusable', 'Unusable', counts.unusable], ['history', 'History', counts.history]].map(function (_ref30) {
       var _ref31 = _slicedToArray(_ref30, 3),
         value = _ref31[0],
         label = _ref31[1],
@@ -8452,17 +8473,17 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     var form = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : root.querySelector('[data-order]');
     var leadError = syncLeadTime(form);
     if (!(form !== null && form !== void 0 && (_form$classList = form.classList) !== null && _form$classList !== void 0 && _form$classList.contains('site-validation-attempted'))) return;
-    var _iterator6 = _createForOfIteratorHelper(form.querySelectorAll('input,select,textarea')),
-      _step6;
+    var _iterator7 = _createForOfIteratorHelper(form.querySelectorAll('input,select,textarea')),
+      _step7;
     try {
-      for (_iterator6.s(); !(_step6 = _iterator6.n()).done;) {
-        var input = _step6.value;
+      for (_iterator7.s(); !(_step7 = _iterator7.n()).done;) {
+        var input = _step7.value;
         if (input.willValidate && !input.validity.valid) input.setAttribute('aria-invalid', 'true');else input.removeAttribute('aria-invalid');
       }
     } catch (err) {
-      _iterator6.e(err);
+      _iterator7.e(err);
     } finally {
-      _iterator6.f();
+      _iterator7.f();
     }
     var date = form.querySelector('[name=requestedDeliveryDate]'),
       button = form.querySelector('[data-date-picker]');
