@@ -1,4 +1,5 @@
 import {requireCondition as check} from './security.js';
+import {cncDuplicateKey} from './cnc-input.js';
 
 // Recut outcomes and their links are server-owned production evidence. Every
 // write path, including restores and old clients, must retain that evidence.
@@ -60,5 +61,75 @@ export function assertCncRecutWrite(before,after,{trusted=false}={}) {
     if (![...old,...next].some(hasCncRecutProtection)) continue;
     check(old.length===1 && next.length===1,'A protected CNC recut record is missing, duplicated or being reintroduced. Preserve its production history before saving or restoring.',409);
     assertRecord(old[0],next[0]);
+  }
+}
+
+const sheetKey = panel => JSON.stringify(JSON.parse(cncDuplicateKey(panel)).slice(0,3));
+const stockType = panel => panel.stockItemType || 'variant';
+const stockId = panel => panel.stockItemId || panel.stockVariantId || '';
+const stockKey = panel => JSON.stringify([stockType(panel),stockId(panel),panel.stockSku]);
+const normal = value => String(value ?? '').trim().replace(/\s+/g,' ').toLocaleLowerCase('en-AU');
+const isCompletion = change => change?.field === 'cncPanels' && change.before?.status === 'pending' && change.after?.status === 'completed';
+
+// Old cached clients can still submit a status-only completion. For a new
+// physical recut sheet, require the real stock movement in that same batch.
+// A prior verified cut or a server consumption marker permits later siblings
+// to finish without consuming the physical sheet again.
+export function assertCncRecutCompletions(panels,changes) {
+  const completions=(changes || []).filter(isCompletion),targets=completions.filter(change=>change.before.cncRecutRequestId);
+  if (!targets.length) return;
+  const groups=new Map();
+  for (const change of targets) {
+    const key=sheetKey(change.before)+'\u0000'+stockKey(change.before);
+    if (!groups.has(key)) groups.set(key,[]);
+    groups.get(key).push(change);
+  }
+  const transactions=(changes || []).filter(change=>change?.field==='transactions' && change.before===null && change.after?.type==='dispatch' && change.after?.source==='cnc');
+  const requiredStocks=new Map(),usedDispatches=new Set();
+  for (const group of groups.values()) {
+    const source=group[0].before,sheet=sheetKey(source),stock=stockKey(source);
+    const consumed=(panels || []).some(panel=>sheetKey(panel)===sheet && stockKey(panel)===stock && (
+      !!panel.cncStockConsumed || panel.cncRecutRequestId && panel.status==='completed' && ['none','confirmed'].includes(panel.offcutOutcome)
+    ));
+    if (consumed) {
+      const currentIds=new Set((panels || []).filter(panel=>sheetKey(panel)===sheet && stockKey(panel)===stock).map(panel=>panel.id));
+      const duplicateOrAmbiguous=transactions.some(change=>{
+        const entry=change.after;if(entry.itemType!==stockType(source) || entry.sku!==source.stockSku) return false;
+        const ids=entry.panelRecordIds;
+        if(Array.isArray(ids) && ids.some(id=>currentIds.has(id))) return true;
+        if(entry.orderNumber!=null && normal(entry.orderNumber)!==normal(source.orderNumber)) return false;
+        const project=entry.ref ?? entry.jobReference;
+        if(project!=null && normal(project)!==normal(source.jobReference || source.orderNumber)) return false;
+        const recordedSheet=String(entry.sheetNumber ?? '').trim();
+        return !recordedSheet || !Array.isArray(ids) || !ids.length || recordedSheet===String(source.sheetNumber ?? '').trim();
+      });
+      check(!duplicateOrAmbiguous,'This recut sheet stock was already consumed. Refresh PanelStock before completing its remaining panels.',409);
+      continue;
+    }
+    check(group.every(change=>['none','confirmed'].includes(change.after.offcutOutcome)),
+      'Refresh PanelStock before completing this recut. Its physical sheet and stock outcome must be recorded together.',409);
+    const completedIds=new Set(completions.filter(change=>sheetKey(change.before)===sheet && stockKey(change.before)===stock).map(change=>change.id));
+    const matches=transactions.filter(change=>{
+      const entry=change.after,ids=entry.panelRecordIds;
+      return entry.itemType===stockType(source) && entry.sku===source.stockSku && entry.qty===1 &&
+        normal(entry.orderNumber)===normal(source.orderNumber) && String(entry.sheetNumber ?? '').trim()===String(source.sheetNumber ?? '').trim() &&
+        normal(entry.ref ?? entry.jobReference)===normal(source.jobReference || source.orderNumber) &&
+        Array.isArray(ids) && ids.length>0 && new Set(ids).size===ids.length && ids.every(id=>completedIds.has(id)) && group.every(change=>ids.includes(change.id));
+    });
+    check(matches.length===1 && !usedDispatches.has(matches[0].id),
+      'This recut completion needs one linked stock-sheet movement. Refresh PanelStock and complete the recut again.',409);
+    usedDispatches.add(matches[0].id);requiredStocks.set(stock,source);
+  }
+  for (const source of requiredStocks.values()) {
+    const field=stockType(source)==='offcut'?'offcuts':'variants',id=stockId(source),movements=(changes || []).filter(change=>change?.field===field && change.id===id);
+    check(movements.length===1,'This recut completion must include its selected stock sheet. Refresh PanelStock before cutting.',409);
+    const movement=movements[0],before=movement.before,after=movement.after;
+    check(before?.id===id && before.sku===source.stockSku && (after===null || after?.id===id && after.sku===source.stockSku),
+      'The recut stock movement no longer matches its selected sheet. Refresh the tracker.',409);
+    const dispatches=transactions.filter(change=>change.after.itemType===stockType(source) && change.after.sku===source.stockSku);
+    check(dispatches.every(change=>Number.isSafeInteger(change.after.qty) && change.after.qty>0),'Review the recut stock-sheet quantities.',409);
+    const dispatched=dispatches.reduce((sum,change)=>sum+change.after.qty,0),beforeQty=before.qty,afterQty=after===null?0:after.qty;
+    check(Number.isSafeInteger(beforeQty) && Number.isSafeInteger(afterQty) && beforeQty>=0 && afterQty>=0 && beforeQty-afterQty===dispatched,
+      'The recut stock quantity does not match its cutting movements. Refresh PanelStock before completing it.',409);
   }
 }

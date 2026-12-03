@@ -2,7 +2,7 @@ import {qaExcelSettings,saveQaExcelConnection,readQaExcelFeed} from './qa-excel.
 import {panelProgress} from './panel-progress.js';
 import {qaRecutCandidates,selectQaRecutReplacement} from './qa-recut-selection.js';
 import {cncRecutQueue,reportCncRecuts,scheduleCncRecuts,cncRecutPhoto} from './cnc-recuts.js';
-import {assertCncRecutWrite} from './cnc-recut-write-guard.js';
+import {assertCncRecutWrite,assertCncRecutCompletions} from './cnc-recut-write-guard.js';
 import {handleFabricationDisplay,readPublicFabricationDisplay} from './fabrication-display.js';
 import {attestQaAssemblyPanels,qaAssemblyRelation,assemblyCheckPlan,mainQaAssembly,isQaComponent,preserveQaAssemblyIdLinks,qaPanelsById,mainAssemblyCoverage} from './qa-assemblies.js';
 import {qaAssemblyLink} from './qa-assembly-links.js';
@@ -749,6 +749,7 @@ export class InventoryStore extends DurableObject {
       }
       check(same(collections[c.field].get(c.id)||null,c.before),'Stock changed on another device. Review pending changes before retrying.',409);
     }
+    assertCncRecutCompletions(this.read('app:cncPanels',[]),body.changes);
     validateOffcutCreations(body.changes,collections.offcuts?[...collections.offcuts.values()]:[]);
     // Stock, photos, and their activity are committed as one immutable batch.
     const stockChanged=body.changes.some(c=>['variants','offcuts'].includes(c.field) && (c.before?.qty||0)!==(c.after?.qty||0));
