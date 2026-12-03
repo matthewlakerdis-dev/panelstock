@@ -16508,24 +16508,26 @@ function compareCncOrders(a, b) {
     if (isAdmin && panelToEdit) return h(CncPanelEdit,{panel:panelToEdit,variants,offcuts,cncPanels,onSave:onEditPanel,onClose:()=>setPanelToEdit(null)});
     if (isAdmin && addOpen) return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "px-4 pt-4", children: [h("div",{className:"mb-2 flex justify-end"},h("button",{type:"button",onClick:()=>{setAddOpen(false);setPdfImportOpen(true);},className:"flex items-center justify-center gap-1 border border-slate-300 bg-white rounded-lg py-2 px-3 text-xs font-semibold text-slate-700"},[h(Upload,{size:14})," Import CNC PDF"])), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SectionTitle, { icon: CncRouterIcon, title: "Schedule CNC panels", subtitle: "Schedule one or more panels against a selected material." }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CncBulkForm, { variants, offcuts, cncPanels, onSave: onAddPanelsBulk, onClose: () => setAddOpen(false) })] });
     if (isAdmin && backfillOpen) return h(CncDimensionBackfill, { panels: cncPanels, onSave: onBackfillDimensions, onClose: () => setBackfillOpen(false) });
+    const groupToggle = h("button", { type: "button", onClick: () => setGroupExpansion(previous => ({ revision: previous.revision + 1, expanded: !previous.expanded })), className: "inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50" },
+      h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true, focusable: false }, h("path", { d: groupExpansion.expanded ? "m7 4 5 5 5-5M7 20l5-5 5 5" : "m7 9 5-5 5 5M7 15l5 5 5-5" })),
+      h("span", null, groupExpansion.expanded ? "Collapse all" : "Open all"));
     return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "px-4 pt-4", children: [
       isAdmin && panelToUndo && h(CncUndoCutDialog,{panel:panelToUndo,request:onUndoCut,onClose:()=>setPanelToUndo(null)}),
       isAdmin && panelIdToCorrect && h(CncPanelIdCorrectionDialog,{panel:panelIdToCorrect,request:onCorrectPanelId,onClose:()=>setPanelIdToCorrect(null)}),
       inputError && (0, import_jsx_runtime.jsx)("p", { role: "alert", className: "text-sm text-red-700 p-3", children: inputError }),
       sheetToComplete && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CncSheetDialog, { sheet: sheetToComplete, affectedPanels: cncPanels.filter((p) => p.status === "pending" && p.orderNumber === sheetToComplete.orderNumber && p.sheetNumber === sheetToComplete.sheetNumber && normalizeCncInput(p).jobReference === normalizeCncInput(sheetToComplete).jobReference && (!sheetToComplete.panelId || p.id === sheetToComplete.panelId)), onClose: () => setSheetToComplete(null), onConfirm: (offcut) => { if (sheetToComplete.panelId) onCompletePanel(sheetToComplete.panelId); else onCompleteSheet(sheetToComplete.orderNumber, sheetToComplete.sheetNumber,offcut,sheetToComplete.jobReference || ""); setSheetToComplete(null); } }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { role: "group", "aria-label": "CNC tracker view controls", className: "flex flex-wrap justify-end gap-2 mb-2", children: [
-        isAdmin && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", { onClick: () => {
+      isAdmin && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "flex justify-end gap-2 mb-2", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", { onClick: () => {
           setAddOpen(!addOpen);
         }, className: "flex items-center justify-center gap-1 bg-cyan-800 rounded-lg py-2 px-3 text-xs font-semibold text-white", children: [
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Plus, { size: 14 }),
           " Schedule panel"
-        ] }),
-        h("button", { type: "button", onClick: () => setGroupExpansion(previous => ({ revision: previous.revision + 1, expanded: !previous.expanded })), className: "flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-neutral-200 bg-white px-3 py-2 text-xs font-semibold text-neutral-700" }, groupExpansion.expanded ? "Collapse all" : "Open all")
+        ] })
       ] }),
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SectionTitle, { icon: CncRouterIcon, title: "CNC tracker", subtitle: "Schedule and complete panels for cutting. Site workers can view this information read-only in the Site app." }),
       isAdmin && completed.some(panel => !(Number(panel.sheetWidth) > 0 && Number(panel.sheetHeight) > 0 && Number(panel.totalPanelArea) > 0)) && h("button", { type: "button", onClick: () => { setBackfillOpen(true); setAddOpen(false); setBulkOpen(false); }, className: "w-full mb-3 bg-amber-50 border border-amber-300 text-amber-900 rounded-lg py-2.5 px-3 text-sm font-semibold", children: `Add historical dimensions and panel area (${new Set(completed.filter(panel => !(Number(panel.sheetWidth) > 0 && Number(panel.sheetHeight) > 0 && Number(panel.totalPanelArea) > 0)).map(panel => JSON.stringify([panel.jobReference || "", panel.orderNumber || "", panel.sheetNumber || ""]))).size})` }),
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { className: inputCls + " mb-3", placeholder: "Search order, job reference, sheet, or panel number\u2026", value: q, onChange: (e) => setQ(e.target.value) }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "flex flex-wrap gap-2 mb-3", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { role: "group", "aria-label": "CNC tracker list controls", className: "flex flex-wrap items-center justify-between gap-2 mb-3", children: [h("div", { className: "flex flex-wrap gap-2", children: [
         /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", { onClick: () => setView("pending"), className: `px-3 py-1.5 rounded-full text-xs font-semibold ${view === "pending" ? "bg-slate-900 text-white" : "bg-white text-neutral-500 border border-neutral-200"}`, children: [
           "Pending (",
           pending.length,
@@ -16536,6 +16538,8 @@ function compareCncOrders(a, b) {
           completed.length,
           ")"
         ] })
+      ] }),
+        h("div", { role: "group", "aria-label": "CNC tracker group controls", className: "ml-auto flex shrink-0 items-center justify-end" }, groupToggle)
       ] }),
         isAdmin&&typeof onPrintOffcutLabels==="function"&&view==="pending"&&h("button",{type:"button",disabled:!filtered.some(panel=>Array.isArray(panel.pendingOffcuts)?panel.pendingOffcuts.length:panel.pendingOffcut),onClick:()=>onPrintOffcutLabels(filtered),className:"flex items-center gap-1.5 text-sm font-medium text-slate-600 border border-slate-300 bg-white rounded-lg px-3 py-2 hover:bg-slate-50"},"Print offcut labels"),
       filtered.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(EmptyState, { text: view === "pending" ? "No panels currently scheduled for the CNC." : "No completed panels yet." }),

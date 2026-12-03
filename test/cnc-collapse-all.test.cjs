@@ -62,17 +62,24 @@ function inOrder(f,order,label){
  assert.ok(section,'order section '+order);const button=f.nodes(section).find(n=>n.type==='button'&&f.words(n).trim()===label);assert.ok(button,label+' in order '+order);return button;
 }
 
-test('the single Open all control is at the top right and available to every tracker user',()=>{
+function iconSignature(f,label){
+ const button=f.button(label),icon=f.nodes(button).find(n=>n.type==='svg');assert.ok(icon,'decorative icon for '+label);assert.equal(Number(icon.props.width),18);assert.equal(Number(icon.props.height),18);assert.equal(String(icon.props['aria-hidden']),'true');assert.equal(String(icon.props.focusable),'false');const paths=f.nodes(icon).filter(n=>n.type==='path').map(n=>String(n.props.d||''));assert.ok(paths.some(Boolean),'visible chevron paths');return paths.join(' ');
+}
+
+test('the icon-labelled toggle sits at the tracker card right edge and is available to every tracker user',()=>{
  for(const isAdmin of [false,true]){
-  const f=fixture({isAdmin}),button=f.button('Open all');assert.equal(button.props.type,'button');assert.equal(f.nodes().filter(n=>n.type==='button'&&f.words(n).trim()==='Open all').length,1);assert.equal(openButtons(f).length,0);
-  const header=mobile?f.nodes().find(n=>n.type==='div'&&String(n.props.className||'').includes('justify-end')&&f.nodes(n).some(b=>b.type==='button'&&f.words(b).trim()==='Open all')):f.nodes().find(n=>n.type==='stub-PageHeading');
-  assert.ok(header,'header action area');const controls=f.nodes().find(n=>n.props.role==='group'&&n.props['aria-label']==='CNC tracker view controls');assert.ok(controls,'labelled tracker view controls');assert.ok(f.nodes(header).includes(controls),'view controls are in the header');const buttons=f.nodes(header).filter(n=>n.type==='button');assert.equal(f.words(buttons.at(-1)).trim(),'Open all','bulk control is the rightmost header action');assert.equal(buttons.some(n=>f.words(n).includes('Schedule panel')),isAdmin);assert.deepEqual(f.calls,[]);
+  const f=fixture({isAdmin}),button=f.button('Open all');assert.equal(button.props.type,'button');assert.equal(f.nodes().filter(n=>n.type==='button'&&f.words(n).trim()==='Open all').length,1);assert.equal(openButtons(f).length,0);iconSignature(f,'Open all');
+  const controls=f.nodes().find(n=>n.props.role==='group'&&n.props['aria-label']==='CNC tracker list controls');assert.ok(controls,'tracker list toolbar');
+  const group=f.nodes(controls).find(n=>n.props.role==='group'&&n.props['aria-label']==='CNC tracker group controls');assert.ok(group,'group visibility controls');assert.match(String(group.props.className||''),/\bml-auto\b/);assert.ok(f.nodes(group).includes(button),'toggle belongs to the toolbar right edge');
+  const buttons=f.nodes(controls).filter(n=>n.type==='button');assert.equal(f.words(buttons.at(-1)).trim(),'Open all','toggle is the rightmost list action');assert.ok(buttons.some(n=>f.words(n).trim().startsWith('Pending (')));assert.ok(buttons.some(n=>f.words(n).trim().startsWith('Completed (')));assert.equal(buttons.some(n=>f.words(n).includes('Schedule panel')),false,'scheduling stays outside the list toolbar');assert.equal(f.nodes().some(n=>n.type==='button'&&f.words(n).includes('Schedule panel')),isAdmin);
+  if(!mobile){assert.ok(f.nodes(controls).some(n=>n.type==='input'&&String(n.props.placeholder||'').startsWith('Search order')));const card=f.nodes().find(n=>n.type==='div'&&String(n.props.className||'').includes('bg-white border border-slate-300 rounded-xl overflow-hidden')&&f.nodes(n).includes(controls));assert.ok(card,'toolbar is inside the white tracker card');const heading=f.nodes().find(n=>n.type==='stub-PageHeading');assert.ok(heading);assert.equal(f.nodes(heading).includes(controls),false,'toggle is outside the page heading');}
+  assert.deepEqual(f.calls,[]);
  }
 });
 
 test('Open all expands projects, orders and sheets, then Collapse all closes them repeatedly',()=>{
- const panels=sample(),before=JSON.stringify(panels),f=fixture({panels});f.click('Open all');assert.equal(f.nodes().filter(n=>n.type==='panel-rows').length,3);assert.equal(openButtons(f).length,8);assert.ok(f.button('Collapse all'));
- f.click('Collapse all');assert.equal(openButtons(f).length,0);assert.equal(f.nodes().some(n=>n.type==='panel-rows'),false);assert.ok(f.button('Open all'));
+ const panels=sample(),before=JSON.stringify(panels),f=fixture({panels}),openIcon=iconSignature(f,'Open all');f.click('Open all');assert.notEqual(iconSignature(f,'Collapse all'),openIcon,'icon changes with the bulk action');assert.equal(f.nodes().filter(n=>n.type==='panel-rows').length,3);assert.equal(openButtons(f).length,8);assert.ok(f.button('Collapse all'));
+ f.click('Collapse all');assert.equal(openButtons(f).length,0);assert.equal(f.nodes().some(n=>n.type==='panel-rows'),false);assert.ok(f.button('Open all'));assert.equal(iconSignature(f,'Open all'),openIcon,'outward icon returns after collapsing');
  f.click('Alpha Project',{prefix:true});assert.equal(f.button('Order 25',{prefix:true}).props['aria-expanded'],false);f.click('Order 25',{prefix:true});assert.equal(f.button('Sheet 1',{prefix:true}).props['aria-expanded'],false);f.click('Sheet 1',{prefix:true});
  assert.ok(f.button('Open all'),'individual changes leave the next bulk action unchanged');f.click('Open all');assert.equal(f.nodes().filter(n=>n.type==='panel-rows').length,3);f.click('Collapse all');assert.equal(openButtons(f).length,0);assert.equal(JSON.stringify(panels),before);assert.deepEqual(f.calls,[]);
 });
