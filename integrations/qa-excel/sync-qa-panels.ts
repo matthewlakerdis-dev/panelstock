@@ -2,7 +2,7 @@
  * PanelStock factory QA colours for a Panel Tracker workbook.
  * Power Automate supplies the project-scoped JSON as a string. This script
  * uses conditional formatting so the workbook's VBA status fills stay intact.
- * Updated 2026-12-03: cache worksheet reads and calculate QA helpers only.
+ * Updated 2026-12-03: cache reads and materialize iterators before array use.
  */
 interface QaRow {
   panelId: string;
@@ -191,7 +191,9 @@ function main(workbook: ExcelScript.Workbook, qaJson: string, expectedProject: s
     if (!previous) { usedLabels.set(key, id); labels.push({ sheetName: actualSheetName, address, panelId: id, panelRow }); }
   }
   requireValue(labels.length > 0, 'PANEL MAP has no mapped elevation labels.');
-  const matchedIds = [...panelIds].filter(id => feedById.has(id));
+  // Office Scripts may compile to ES5 without downlevel iterator support.
+  // Materialize Set/Map iterators explicitly instead of spreading them.
+  const matchedIds = Array.from(panelIds).filter(id => feedById.has(id));
   requireValue(feed.rows.length === 0 || matchedIds.length > 0, 'No QA panel IDs match this workbook. Check the selected project and file.');
   const approvedIds = matchedIds.filter(id => feedById.get(id).qaApproved).sort();
   const mapSignature = signature(JSON.stringify({ panelRows, labels: labels.map(label => [label.sheetName, label.address, label.panelId, label.panelRow]) }));
@@ -215,7 +217,7 @@ function main(workbook: ExcelScript.Workbook, qaJson: string, expectedProject: s
   plans.push({ sheetName: panelsSheetName, address: 'A4:A' + lastPanelRow, anchor: 'A4' });
   // Keep planning data plain. Office Scripts cannot alias Excel API objects
   // through custom object properties; resolve each worksheet at the API call.
-  for (const name of grids.keys()) {
+  for (const name of Array.from(grids.keys())) {
     const addresses = labels.filter(label => label.sheetName === name).map(label => label.address);
     addresses.sort((left, right) => { const a = cellPosition(left), b = cellPosition(right); return a.row - b.row || a.column - b.column; });
     let chunk: string[] = [], size = 0;

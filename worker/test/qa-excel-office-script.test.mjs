@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import {transformSync} from 'esbuild';
+import ts from 'typescript';
 import {parse} from 'acorn';
 
 const source=fs.readFileSync(new URL('../../integrations/qa-excel/sync-qa-panels.ts',import.meta.url),'utf8');
@@ -27,7 +27,9 @@ function instrumentOfficeObjects(code){
  for(const [offset,text]of edits.sort((a,b)=>b[0]-a[0]))code=code.slice(0,offset)+text+code.slice(offset);
  return code;
 }
-const compiled=instrumentOfficeObjects(transformSync(source,{loader:'ts',target:'es2020'}).code);
+// Reproduce Office Scripts' observed ES5 iterator behavior. Higher targets hide
+// Set-spread failures and MapIterator loops that silently skip elevation rules.
+const compiled=instrumentOfficeObjects(ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES5,downlevelIteration:false,module:ts.ModuleKind.None}}).outputText);
 const marker='PanelStock QA colours v1',qaSheetName='_PS QA Sync',now=Date.parse('2026-12-03T01:00:00Z');
 const plain=value=>JSON.parse(JSON.stringify(value));
 const letters=column=>{let value='';for(let next=column+1;next;next=Math.floor((next-1)/26))value=String.fromCharCode(65+(next-1)%26)+value;return value;};
