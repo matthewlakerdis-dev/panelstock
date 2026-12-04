@@ -60,7 +60,7 @@ export function fabricationSnapshot({projects,settings,panels,qaRecords,areas,di
   const statisticsDate=date===undefined?day(now):validateStatisticsDate(date,now);
   const active=new Map(projects.filter(p=>p.active!==false).map(p=>[p.id,p]));
   const selected=settings.projectIds.map(id=>active.get(id)).filter(Boolean);
-  const metrics=new Map(selected.map(p=>[p.id,{cncM2:0,fabricatedM2:0,cncTodayM2:0,fabricatedTodayM2:0,pendingSheets:0,completedSheets:0,unmeasuredCncSheets:0,cncTodaySheets:0,cncTodayUsableParts:0,cncTodayUnusableParts:0,unmeasuredCncTodaySheets:0}]));
+  const metrics=new Map(selected.map(p=>[p.id,{cncM2:0,cncGrossM2:0,cncRecutM2:0,unmeasuredCncRecutParts:0,fabricatedM2:0,cncTodayM2:0,cncTodayGrossM2:0,cncTodayRecutM2:0,unmeasuredCncTodayRecutParts:0,fabricatedTodayM2:0,pendingSheets:0,completedSheets:0,unmeasuredCncSheets:0,cncTodaySheets:0,cncTodayUsableParts:0,cncTodayUnusableParts:0,unmeasuredCncTodaySheets:0}]));
   const names=new Map();
   for(const project of selected){
     const aliases=[project.name,...directory.filter(row=>project.nexviaProjectPageId&&row.projectPageId===project.nexviaProjectPageId).map(row=>row.name)];
@@ -72,11 +72,11 @@ export function fabricationSnapshot({projects,settings,panels,qaRecords,areas,di
     const id=names.get(projectKey(row.Project)),m=metrics.get(id);if(!m)continue;
     if(row.Status!=='Completed'){m.pendingSheets++;continue;}
     const area=Number(row['Panel area (m²)'])||0;
-    if(area<=0||row.panelAreaIncomplete)m.unmeasuredCncSheets++;
-    m.completedSheets++;m.cncM2+=area;
+    if(row.panelAreaIncomplete)m.unmeasuredCncSheets++;
+    m.completedSheets++;m.cncM2+=area;m.cncGrossM2+=row.cncGrossAreaM2;m.cncRecutM2+=row.cncRecutAreaM2;m.unmeasuredCncRecutParts+=row.cncRecutAreaUnknownParts;
     if(row['Date completed']===statisticsDate){
-      m.cncTodayM2+=area;m.cncTodaySheets++;
-      if(row.panelAreaIncomplete||area<=0&&String(row['Panel IDs']||'').trim())m.unmeasuredCncTodaySheets++;
+      m.cncTodayM2+=area;m.cncTodaySheets++;m.cncTodayGrossM2+=row.cncGrossAreaM2;m.cncTodayRecutM2+=row.cncRecutAreaM2;m.unmeasuredCncTodayRecutParts+=row.cncRecutAreaUnknownParts;
+      if(row.panelAreaIncomplete)m.unmeasuredCncTodaySheets++;
     }
   }
   for(const panel of unique){
@@ -91,9 +91,9 @@ export function fabricationSnapshot({projects,settings,panels,qaRecords,areas,di
     m.fabricatedM2+=event.areaM2;
     if(day(event.completedAt)===statisticsDate)m.fabricatedTodayM2+=event.areaM2;
   }
-  return {ok:true,revision:settings.revision,slideSeconds:settings.slideSeconds,serverTime:now.toISOString(),statisticsDate,statisticsTimeZone:'Australia/Brisbane',cncAreaBasis:'completed-sheets',projects:selected.map(p=>{
+  return {ok:true,revision:settings.revision,slideSeconds:settings.slideSeconds,serverTime:now.toISOString(),statisticsDate,statisticsTimeZone:'Australia/Brisbane',cncAreaBasis:'net-of-recuts',projects:selected.map(p=>{
     const budget={...blank(),...settings.budgets[p.id]},m=metrics.get(p.id);
-    return {id:p.id,name:p.name,projectNumber:p.projectNumber||'',metrics:Object.fromEntries(Object.entries(m).map(([key,value])=>[key,round(value)])),budget,labour:labourFigures(budget)};
+    return {id:p.id,name:p.name,projectNumber:p.projectNumber||'',metrics:Object.fromEntries(Object.entries(m).map(([key,value])=>[key,key==='cncRecutM2'||key==='cncTodayRecutM2'?Math.round(value*1000)/1000:round(value)])),budget,labour:labourFigures(budget)};
   })};
 }
 

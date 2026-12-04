@@ -4,7 +4,7 @@ const xml = value => String(value ?? '').replace(/[\u0000-\u0008\u000B\u000C\u00
 export const CNC_COLUMNS=['Project','Order No.','Sheet','Length (mm)','Width (mm)','Sheet area (m²)','Panel IDs','Panel area (m²)','Waste','Status','Uploaded by','Date uploaded','Time uploaded','Completed by','Date completed','Time completed','Off-cut','Details','Template / Remake','Notes'];
 // Keep the connected workbook range aligned with every column in this ordered list.
 
-import {sumCncPanelArea} from './cnc-input.js';
+import {cncSheetNetArea} from './cnc-recut-net-area.js';
 import {isCncUnusable,isCncAggregate} from './cnc-recut-state.js';
 import {normalizeCncSettings} from './cnc-settings.js';
 import {siteOrdersSheet,SITE_ORDER_COLUMNS,splitSiteOrderRows} from './site-orders-excel.js';
@@ -38,15 +38,8 @@ export function buildCncExcelRows(panels,splitDateTime,allPanels=panels) {
     const rejected=physical.filter(isCncUnusable),partial=group.panels.some(panel=>isCncUnusable(panel)||isCncAggregate(panel));
     const panelLabel=panel=>panel.panelNumber||'';
     // Keep physical copies distinct while showing only their printed IDs.
-    const panelIds=[...new Map(physical.filter(panel=>panel.panelNumber).map(panel=>[JSON.stringify([panel.panelNumber,panel.copyNumber||null]),panelLabel(panel)])).values()].join(', ');
-    // CNC measures work completed on the whole physical sheet. Keep the original
-    // nesting area when a part is damaged; split children are representations
-    // of the original cut and must not add its area again.
-    const areaPanels=group.panels.filter(panel=>!panel.cncRecutPartOf);
-    const recorded=panel=>Number.isFinite(Number(panel.totalPanelArea))&&Number(panel.totalPanelArea)>0;
-    const panelArea=sumCncPanelArea(areaPanels.filter(recorded));
-    const sharedKnown=areaPanels.some(panel=>panel.panelAreaScope==='sheet'&&recorded(panel));
-    const incompleteArea=!areaPanels.length||areaPanels.some(panel=>panel.panelAreaScope==='sheet'?!sharedKnown:!recorded(panel));
+    const panelIds=[...new Map(physical.filter(panel=>panel.panelNumber&&!isCncUnusable(panel)).map(panel=>[JSON.stringify([panel.panelNumber,panel.copyNumber||null]),panelLabel(panel)])).values()].join(', ');
+    const net=cncSheetNetArea(group.panels,allPanels),panelArea=net.netAreaM2,incompleteArea=net.incomplete;
     const recutNotes=[rejected.length?'Unusable — recut requested: '+rejected.map(panelLabel).filter(Boolean).join(', '):''].filter(Boolean);
     const savedPanel=completed&&group.panels.find(panel=>panel.offcutOutcome==='confirmed'&&(Array.isArray(panel.savedOffcuts)?panel.savedOffcuts.length:panel.offcutDetails));
     const savedOffcuts=savedPanel?(Array.isArray(savedPanel.savedOffcuts)?savedPanel.savedOffcuts:[savedPanel.offcutDetails]):[];
@@ -62,7 +55,7 @@ export function buildCncExcelRows(panels,splitDateTime,allPanels=panels) {
       remakeReasons.add(key);
       return [reason?`Remake: ${reason}`:'Remake'];
     }).concat(recutNotes).join('; ');
-    return {...(partial?{cncRecutAffected:true}:{}),...(incompleteArea?{panelAreaIncomplete:true}:{}),'Project':group.project,'Order No.':group.orderNumber,'Sheet':group.sheetNumber,'Length (mm)':group.length||'','Width (mm)':group.width||'','Sheet area (m²)':{formula:`D${row}*E${row}/1000000`,value:group.length*group.width/1000000},'Panel IDs':panelIds,'Panel area (m²)':panelArea||'','Waste':{formula:incompleteArea?'""':`IF(F${row}>0,MAX(0,(F${row}-H${row})/F${row}),"")`,value:!incompleteArea&&group.length&&group.width?Math.max(0,(group.length*group.width/1000000-panelArea)/(group.length*group.width/1000000)):''},'Status':completed?'Completed':'Pending','Off-cut':completed?(savedOffcuts.length?'✓':'✕'):'-','Details':offcutDetails,'Template / Remake':classified?'✓':'✕','Notes':classificationNotes,'Uploaded by':uploadedPanel.uploadedBy||'','Date uploaded':uploaded.date,'Time uploaded':uploaded.time,'Completed by':completedPanel.completedBy||'','Date completed':finished.date,'Time completed':finished.time};
+    return {cncGrossAreaM2:net.grossAreaM2,cncRecutAreaM2:net.recutAreaM2,cncRecutAreaUnknownParts:net.unknownParts,...(partial?{cncRecutAffected:true}:{}),...(incompleteArea?{panelAreaIncomplete:true}:{}),'Project':group.project,'Order No.':group.orderNumber,'Sheet':group.sheetNumber,'Length (mm)':group.length||'','Width (mm)':group.width||'','Sheet area (m²)':{formula:`D${row}*E${row}/1000000`,value:group.length*group.width/1000000},'Panel IDs':panelIds,'Panel area (m²)':incompleteArea&&panelArea===0?'':panelArea,'Waste':{formula:incompleteArea?'""':`IF(F${row}>0,MAX(0,(F${row}-H${row})/F${row}),"")`,value:!incompleteArea&&group.length&&group.width?Math.max(0,(group.length*group.width/1000000-panelArea)/(group.length*group.width/1000000)):''},'Status':completed?'Completed':'Pending','Off-cut':completed?(savedOffcuts.length?'✓':'✕'):'-','Details':offcutDetails,'Template / Remake':classified?'✓':'✕','Notes':classificationNotes,'Uploaded by':uploadedPanel.uploadedBy||'','Date uploaded':uploaded.date,'Time uploaded':uploaded.time,'Completed by':completedPanel.completedBy||'','Date completed':finished.date,'Time completed':finished.time};
   });
 }
 

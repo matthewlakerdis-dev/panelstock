@@ -41,6 +41,7 @@ export function attestQaAssemblyPanels(store,panels){
       if(receipt&&JSON.stringify(receipt.link)===JSON.stringify(link))Object.defineProperty(panel,proof,{value:{...(panel[proof]||{}),role:'cap',mainPanelId:link.mainPanelId,source:'admin_link',revision:link.id,coverageRevision:link.coverageRevision,side:link.side||null,parentReference:link.parentReference||''},configurable:true});
     }
   }
+  for(const panel of panels)if(panel?.[proof])Object.defineProperty(panel,proof,{value:{...panel[proof],cncAreaPanelId:panel.id,cncAreaPhysicalSignature:cncStickerPhysicalSignature(panel)},configurable:true});
   graphs.set(panels,relationshipGraph(panels));
   for(const panel of panels){const relation=qaAssemblyRelation(panel,panels);if(relation?.mainPanelId){const main=panels.find(value=>value.id===relation.mainPanelId);if(main&&!qaAssemblyRelation(main,panels))Object.defineProperty(main,proof,{value:{...(main[proof]||{}),role:'main',assemblyParticipant:true},configurable:true});}}
   return panels;
@@ -115,6 +116,13 @@ export function assemblyCheckPlan(panel,panels,records,body){
 }
 export const qaAssemblyHash=hash;
 
+// Area accounting reads only server-attested assembly/sticker evidence. Keep
+// dormant links visible after a damaged member leaves the active QA graph.
+export function cncAssemblyAreaEvidence(panel){
+ const value=panel?.[proof];
+ if(!value||value.cncAreaPanelId!==panel.id||value.cncAreaPhysicalSignature!==cncStickerPhysicalSignature(panel))return null;
+ return {role:value.role,mainPanelId:value.mainPanelId,parentReference:value.parentReference,assemblyParticipant:value.assemblyParticipant===true,reviewedAreaM2:value.source==='reviewed_sticker'&&value.role==='main'?value.areaM2:null};
+}
 export const isQaComponent=panel=>panel?.[proof]?.role==='cap'||panel?.[proof]?.role!=='main'&&!!capReference(panel);
 export const assemblyQaApplies=panel=>panel?.status==='completed'&&(isQaComponent(panel)||panel?.[proof]?.assemblyParticipant===true);
 

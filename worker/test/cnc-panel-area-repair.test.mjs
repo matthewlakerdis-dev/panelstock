@@ -47,21 +47,21 @@ test('an administrator records all four individual areas atomically without chan
  assert.equal(store.docs['cnc-panel-area:part-3'].areaM2,.663);assert.equal(store.docs['cnc-panel-area:part-3'].binding.cutAt,cutAt);
  assert.equal(store.docs['cnc-panel-area:part-0'].source.fileName,'BATCH 5 - STICKERS.pdf');
  assert.equal(store.audits.length,1);assert.equal(store.audits[0].action,'cnc-panel-areas-recorded');assert.deepEqual(store.broadcasts,[11]);
- const [row]=cncRows(store);assert.equal(row['Panel area (m²)'],2.65);assert.equal(row.usableAreaIncomplete,undefined);
- assert.equal(row['Panel IDs'],'Z5W8-1, Z5W8-13, Z5W12-1, Z5W12-17');
+ const [row]=cncRows(store);assert.ok(Math.abs(row['Panel area (m²)']-1.987)<1e-12);assert.equal(row.panelAreaIncomplete,undefined);assert.equal(row.cncGrossAreaM2,2.65);assert.equal(row.cncRecutAreaM2,.663);
+ assert.equal(row['Panel IDs'],'Z5W8-1, Z5W8-13, Z5W12-1');
  const current=attestCncPanelAreaCorrections(store,store.read('app:cncPanels',[]));
  const snapshot=fabricationSnapshot({projects:store.docs.projects,settings:{revision:0,projectIds:['project'],budgets:{}},panels:current,qaRecords:[],areas:{},now:new Date('2026-11-30T22:00:00Z')});
- assert.equal(snapshot.projects[0].metrics.cncTodayM2,2.65);assert.equal(snapshot.cncAreaBasis,'completed-sheets');assert.equal(snapshot.projects[0].metrics.cncTodayUsableParts,3);assert.equal(snapshot.projects[0].metrics.cncTodayUnusableParts,1);
+ assert.equal(snapshot.projects[0].metrics.cncTodayM2,1.99);assert.equal(snapshot.cncAreaBasis,'net-of-recuts');assert.equal(snapshot.projects[0].metrics.cncTodayUsableParts,3);assert.equal(snapshot.projects[0].metrics.cncTodayUnusableParts,1);
  const again=preview(store).sheets[0];assert.deepEqual(again.parts.map(part=>part.areaM2),values);assert.ok(again.parts.every(part=>part.areaRevision===1));
 });
 
-test('the admin routes require POST confirmation while full-sheet output remains independent of area repairs',()=>{
+test('the admin routes require POST confirmation and verified areas resolve the missing recut deduction',()=>{
  const store=fixture(panels(),{'fabrication-display':{revision:1,projectIds:['project'],budgets:{},slideSeconds:15}});
  const plan=handleFabricationDisplay(store,'/fabrication-display/cnc-areas/preview','POST',scope,admin);assert.equal(plan.sheets.length,1);
- const before=handleFabricationDisplay(store,'/fabrication-display/data','GET',{},admin);assert.equal(before.projects[0].metrics.cncM2,2.65);assert.deepEqual(store.writes,[]);
+ const before=handleFabricationDisplay(store,'/fabrication-display/data','GET',{},admin);assert.equal(before.projects[0].metrics.cncM2,0);assert.equal(before.projects[0].metrics.unmeasuredCncSheets,1);assert.equal(before.projects[0].metrics.unmeasuredCncRecutParts,1);assert.deepEqual(store.writes,[]);
  handleFabricationDisplay(store,'/fabrication-display/cnc-areas/save','POST',saveBody(store),admin);
  const after=handleFabricationDisplay(store,'/fabrication-display/history','POST',{date},admin);
- assert.equal(after.projects[0].metrics.cncTodayM2,2.65);assert.equal(after.cncAreaBasis,'completed-sheets');assert.equal(after.projects[0].metrics.fabricatedM2,0);
+ assert.equal(after.projects[0].metrics.cncTodayM2,1.99);assert.equal(after.cncAreaBasis,'net-of-recuts');assert.equal(after.projects[0].metrics.fabricatedM2,0);
  assert.equal(after.projects[0].metrics.cncTodayUnusableParts,1);assert.equal(after.projects[0].metrics.unmeasuredCncTodaySheets,0);
 });
 
@@ -109,9 +109,9 @@ test('unsupported ambiguous, combined, quantity, aggregate, stock-split and inco
 
 test('verified physical CNC areas can cover separate cap records without trusting combined assembly areas',()=>{
  const input=panels();input[0].panelNumber='MAIN';input[3].panelNumber='MAIN EP-L';const store=fixture(input);
- assert.equal(cncRows(store)[0]['Panel area (m²)'],2.65);assert.equal(cncRows(store)[0].usableAreaIncomplete,undefined);
+ assert.equal(Number(cncRows(store)[0]['Panel area (m²)'])||0,0);assert.equal(cncRows(store)[0].panelAreaIncomplete,true);
  saveCncPanelAreas(store,saveBody(store),admin);
- assert.equal(cncRows(store)[0]['Panel area (m²)'],2.65);
+ assert.ok(Math.abs(cncRows(store)[0]['Panel area (m²)']-1.987)<1e-12);
  const raw=store.read('app:cncPanels',[]);raw[0].cncPanelArea={areaM2:99};assert.equal(verifiedCncPanelAreaFor(raw[0]),null);
  const attested=attestCncPanelAreaCorrections(store,raw);assert.equal(verifiedCncPanelAreaFor(attested[0]).areaM2,.661);
  assert.equal(verifiedCncPanelAreaFor({...attested[0]}),null,'browser/RPC clones cannot carry private proof');
