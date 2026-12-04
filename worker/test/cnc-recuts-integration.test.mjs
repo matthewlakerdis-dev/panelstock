@@ -38,7 +38,7 @@ async function completeReplacement(id){
 async function passQa(id,extra={}){return api('/qa/check',{id,kind:'panel',results:Object.fromEntries(checks.panel.map(([key])=>[key,'pass'])),photo,...extra},inspector);}
 
 before(async()=>{
- mf=new Miniflare(convertV4MiniflareOptions({unsafeInspectDurableObjects:true,workers:[{name:site,modules:true,script:fs.readFileSync(new URL('../dist/index.js',import.meta.url),'utf8'),compatibilityDate:'2026-08-21',compatibilityFlags:['nodejs_compat'],durableObjects:{INVENTORY:{className:'InventoryStore',useSQLite:true}},kvNamespaces:['LEGACY_KV'],bindings:{SITE_ID:site,MIGRATION_READY:'true',EMAIL_ENABLED:'false'}}]}));
+ mf=new Miniflare(convertV4MiniflareOptions({unsafeInspectDurableObjects:true,workers:[{name:site,modules:true,script:fs.readFileSync(new URL('../dist/index.js',import.meta.url),'utf8'),compatibilityDate:'2026-08-21',compatibilityFlags:['nodejs_compat'],durableObjects:{INVENTORY:{className:'InventoryStore',useSQLite:true}},kvNamespaces:['LEGACY_KV'],bindings:{SITE_ID:site,MIGRATION_READY:'true',EMAIL_ENABLED:'false',FABRICATION_DISPLAY_ENABLED:'true'}}]}));
  const kv=await mf.getKVNamespace('LEGACY_KV'),users={};for(const username of ['admin','cutter','inspector'])users[username]={isAdmin:username==='admin',pinHash:createHash('sha256').update(`123456:${username}:panelstock`).digest('hex')};await kv.put('users',JSON.stringify(users));
  for(const [key,value]of Object.entries({variants:[],catalog:[],offcuts:[],transactions:[],reasons:[],photos:{},cncPanels:[]}))await kv.put('app:'+key,JSON.stringify(value));
  admin=(await api('/login',{username:'admin',pin:'123456'},null)).body.token;cutter=(await api('/login',{username:'cutter',pin:'123456'},null)).body.token;inspector=(await api('/login',{username:'inspector',pin:'123456'},null)).body.token;assert.ok(admin&&cutter&&inspector);
@@ -104,4 +104,20 @@ test('an old cached status-only client cannot complete a new recut without its s
  }
  assert.equal((await queue()).items[0].status,'scheduled');assert.equal((await api('/qa/queue')).body.items.some(item=>item.id==='replacement'),false);assert.equal((await passQa('replacement')).status,404);
  await completeReplacement('replacement');assert.equal((await read('app:variants'))[0].qty,3);assert.equal((await queue()).items[0].status,'awaiting_qa');
+});
+
+
+test('net CNC m² deducts failures immediately and adds only a successfully cut replacement, before QA',async()=>{
+ await reset([panel('bad',{jobReference:'Net recut project'}),panel('good',{jobReference:'Net recut project'})]);
+ const created=await api('/projects',{name:'Net recut project'});assert.equal(created.status,201,JSON.stringify(created.body));
+ const configured=await api('/fabrication-display',{expectedRevision:0,projectIds:[created.body.project.id],slideSeconds:15,budgets:{}});assert.equal(configured.status,200,JSON.stringify(configured.body));
+ const metrics=async()=>{const result=await api('/fabrication-display/data');assert.equal(result.status,200,JSON.stringify(result.body));assert.equal(result.body.cncAreaBasis,'net-of-recuts');return result.body.projects[0].metrics;};
+ assert.equal((await metrics()).cncM2,0);
+ const request=(await report()).result.items[0],afterDamage=await metrics();assert.equal(afterDamage.cncGrossM2,1);assert.equal(afterDamage.cncRecutM2,.5);assert.equal(afterDamage.cncM2,.5);assert.equal(afterDamage.cncTodayM2,.5);assert.equal((await read('app:variants'))[0].qty,4);
+ await schedule(request);assert.equal((await queue()).items[0].status,'scheduled');assert.equal((await metrics()).cncM2,.5,'pending replacement adds no m²');
+ await completeReplacement('replacement');const successful=await metrics();assert.equal(successful.cncM2,1);assert.equal(successful.cncTodayM2,1);assert.equal(successful.cncRecutM2,.5);assert.equal((await queue()).items[0].status,'awaiting_qa','CNC success is independent of later QA approval');assert.equal((await read('app:variants'))[0].qty,3);assert.deepEqual(await read('qa-checks'),[]);
+ const prior=await read('app:cncPanels'),original=prior.find(value=>value.id==='bad');assert.ok(original.cncUnusable);assert.equal(original.status,'completed');
+ const failedAgain=(await report([{panelId:'replacement',partIndex:0}])).result.items[0];assert.equal(failedAgain.id,request.id);assert.equal((await metrics()).cncM2,.5);assert.equal((await metrics()).cncTodayM2,.5);assert.equal((await read('app:variants'))[0].qty,3,'reporting failure on an already cut replacement does not consume stock again');
+ await schedule(failedAgain,'replacement-2');assert.equal((await metrics()).cncM2,.5);await completeReplacement('replacement-2');assert.equal((await metrics()).cncM2,1);assert.equal((await metrics()).cncTodayM2,1);assert.equal((await read('app:variants'))[0].qty,2);assert.deepEqual(await read('qa-checks'),[]);
+ const qa=(await api('/qa/queue')).body.items;assert.equal(qa.some(value=>value.id==='bad'||value.id==='replacement'),false);assert.ok(qa.some(value=>value.id==='good'));assert.ok(qa.some(value=>value.id==='replacement-2'));
 });
