@@ -161,3 +161,16 @@ if(fs.existsSync(path.join(root,'panelstock-app.modern.js')))test('mobile Recuts
  }
  const blocked=menu(false,{'factory.cnc':false});assert.equal(blocked.visibleTabs.some(item=>item.id==='cnc-recuts'||item.id==='cnc'),false);assert.ok(menu(true,{'factory.cnc':false}).visibleTabs.some(item=>item.id==='cnc-recuts'),'administrators retain CNC access');
 });
+
+
+test('QA-origin recuts show a safe source badge and retain ordinary queue permissions',()=>{
+ const reason='<img src=x onerror=alert(1)>',reference='QA-1<script>alert(1)</script>',items=[request('qa-request',reference,{source:'qa',reason,qaRecordId:'qa-record',qaAttemptId:'attempt-private'}),request('cnc-request','CNC-1'),request('unknown-source','OTHER-1',{source:'<script>qa</script>'})],data=queue({items}),before=JSON.stringify(data);
+ for(const isAdmin of [false,true]){
+  const uploads=[],f=harness(api.Queue,{data,isAdmin,onRefresh(){},onUpload:value=>uploads.push(value)}),badges=f.nodes().filter(node=>node.props?.['aria-label']==='Recut source: QA failure');
+  assert.equal(badges.length,1,'only exact QA provenance shows the QA badge');assert.equal(badges[0].type,'span');assert.equal(f.text(badges[0]),'QA failure');assert.equal(badges[0].props.onClick,undefined);
+  assert.ok(f.text(f.tree).includes('Requested after a failed QA inspection.'));assert.ok(f.text(f.tree).includes(reference));assert.ok(f.text(f.tree).includes(reason),'the original QA reason remains plain text');assert.equal(f.nodes().some(node=>node.type==='img'||node.type==='script'||node.props?.dangerouslySetInnerHTML),false);assert.equal(f.text(f.tree).includes('attempt-private'),false,'internal QA identifiers are not shown');
+  assert.equal(f.nodes().filter(node=>node.type==='input').length,isAdmin?3:0);assert.equal(f.nodes().filter(node=>node.type==='button').length,isAdmin?2:1,'QA source adds no manual action or permission bypass');
+  if(isAdmin){f.nodes().find(node=>node.props?.['aria-label']==='Select recut '+reference).props.onChange({target:{checked:true}});f.settle();f.button('Upload recut CNC PDF (1)').props.onClick();assert.equal(uploads.length,1);assert.deepEqual(uploads[0].requestIds,['qa-request']);assert.equal(uploads[0].revision,4);assert.equal(uploads[0].restoreEpoch,2);assert.equal(uploads[0].items[0],items[0]);}
+ }
+ assert.equal(JSON.stringify(data),before,'queue display and selection never change the QA request');
+});
