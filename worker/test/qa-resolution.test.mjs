@@ -149,3 +149,15 @@ test('invalid replacement choices reject atomically without changing records or 
     assert.deepEqual(store.events,[]);
   });
 });
+
+
+test('a legacy original is replaced only after final assembly holds clear',()=>{
+  const source=panel('original',{panelNumber:'ORIGINAL'}),replacement=panel('replacement',{panelNumber:'REPLACEMENT'}),cap=panel('cap',{panelNumber:'ORIGINAL EP-L',status:'pending',completedAt:null,cncRecutRequestId:'pending-cap-recut'});
+  const record=original({status:'recut',replacementId:'replacement'}),records=[record,approved()],rows=[source,replacement],byQa=new Map(records.map(row=>[row.id,row]));
+  const resolved=panelQaResolution(source,record,qaPanelsById(rows),byQa);
+  assert.equal(resolved.qaResolved,true);assert.equal(resolved.qaStatus,'replaced');
+  const heldRows=[...rows,cap],held=panelQaResolution(source,record,qaPanelsById(heldRows),byQa);
+  assert.equal(held.qaResolved,false);assert.notEqual(held.qaStatus,'replaced');assert.equal(held.cncRecutHold,true);
+  const view=panelLoadView({id:'load',panelIds:heldRows.map(row=>row.id),status:'waiting',legs:[]},heldRows,records);
+  assert.equal(view.items.find(row=>row.id===source.id).replaced,false);assert.equal(view.qaComplete,false);assert.deepEqual(record.latest,failed);
+});

@@ -154,3 +154,16 @@ test('cached QA clients cannot bypass the CNC recut queue by resolving or linkin
   for(const key of keys)assert.deepEqual(await read(key),before[key],key+' is unchanged by cached QA resolve');
  }
 });
+
+test('a legacy QA-selected replacement can fail into CNC Recuts and resolve its original only after the CNC replacement passes QA',async()=>{
+ const cutAt=new Date(Date.now()-10000).toISOString(),failedAt=new Date(Date.now()-5000).toISOString(),legacyAttempt={id:'legacy-failed-attempt',status:'recut',checkedBy:'inspector',checkedAt:failedAt,results:results('panel',true),notes:'Legacy original failure',photo};
+ await reset([panel('legacy',{completedAt:cutAt}),panel('bad')],{'qa-checks':[{id:'legacy',kind:'panel',status:'recut',latest:legacyAttempt,history:[legacyAttempt]}],'qa-settings':{enabledFrom:'2020-01-01T00:00:00Z'}});
+ const choices=await api('/qa/recut/candidates/legacy');assert.equal(choices.status,200,JSON.stringify(choices.body));const choice=choices.body.candidates.find(value=>value.id==='bad');assert.ok(choice);
+ const selected=await api('/qa/recut/resolve',{id:'legacy',replacementId:'bad',reason:'Legacy replacement selected',selectionToken:choice.selectionToken});assert.equal(selected.status,200,JSON.stringify(selected.body));
+ const failed=await inspect('bad',true);assert.equal(failed.status,200,JSON.stringify(failed.body));assert.equal(failed.body.items.find(value=>value.id==='legacy').qaResolved,false);assert.equal((await read('qa-checks')).find(value=>value.id==='bad').remakeOf,'legacy');
+ const request=(await queue()).items.find(value=>value.currentPanelId==='bad');assert.ok(request);assert.equal((await schedule(request,'crossover-replacement')).status,200);await cut('crossover-replacement');
+ const awaiting=(await api('/qa/queue',undefined,inspector)).body.items.find(value=>value.id==='legacy');assert.equal(awaiting.qaResolved,false,'cutting alone never satisfies original QA');
+ const passed=await inspect('crossover-replacement');assert.equal(passed.status,200,JSON.stringify(passed.body));const original=passed.body.items.find(value=>value.id==='legacy');assert.equal(original.qaResolved,true);assert.equal(original.status,'replaced');assert.equal(original.terminalReplacementId,'crossover-replacement');assert.equal(original.cncRecutQueued,undefined);assert.deepEqual((await read('qa-checks')).find(value=>value.id==='legacy').latest,legacyAttempt,'legacy failed evidence stays intact');assert.equal((await queue()).items.find(value=>value.id===request.id).status,'closed');
+ const loads=(await api('/dispatch/panels')).body.loads,load=loads.find(value=>value.panelIds.includes('legacy'));assert.ok(load);assert.equal(load.qaComplete,true);assert.equal(load.items.find(value=>value.id==='legacy').replaced,true);assert.equal(load.items.find(value=>value.id==='legacy').qaResolved,true);
+ const report=await api('/qa/report',{project,orderNumber:'BATCH 5'});assert.equal(report.status,200);assert.equal(report.body.report.items.find(value=>value.id==='legacy').status,'replaced');
+});
