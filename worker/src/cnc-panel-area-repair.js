@@ -2,6 +2,9 @@ import {createHash} from 'node:crypto';
 import {requireCondition as check} from './security.js';
 import {normalizeCncInput} from './cnc-input.js';
 import {cncFabricationAreaFor} from './cnc-fabrication-area.js';
+import {readCncStickerContext} from './cnc-sticker-review.js';
+import {capReference,cncAssemblyAreaEvidence} from './qa-assemblies.js';
+import {CNC_STICKER_AREA_BACKFILLS} from './cnc-sticker-area-backfills.js';
 
 const PREFIX='cnc-panel-area:',RECEIPT='cnc-panel-area-repair:',proof=Symbol('verified-physical-cnc-panel-area');
 const object=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
@@ -38,8 +41,105 @@ function correctionDocuments(store,panels){
  return new Map(panels.map(panel=>[panel.id,store.read(PREFIX+panel.id,null)]));
 }
 
+const AUTO_PREFIX='cnc-sticker-area-backfill:';
+const partIdentity=panel=>JSON.stringify([normal(panel.panelNumber),copy(panel)]);
+const stockIdentity=panel=>hash([panel.stockItemType||'variant',panel.stockItemId||panel.stockVariantId||'',panel.stockSku||'',Math.max(Number(panel.sheetWidth),Number(panel.sheetHeight)),Math.min(Number(panel.sheetWidth),Number(panel.sheetHeight))]);
+function automaticSheet(rows,idCounts){
+ if(!rows.length||rows.length>500)return false;
+ const ids=new Set(),parts=new Set(),cuts=new Set(),first=rows[0],stock=stockIdentity(first),total=Number(first.totalPanelArea);
+ if(!validArea(total)||Math.abs(total*100-Math.round(total*100))>1e-7||!validText(String(first.jobReference||''),120)||!validText(String(first.orderNumber||''),200)||!validText(String(first.sheetNumber||''),100))return false;
+ for(const panel of rows){
+  if(!object(panel)||!validText(panel.id,100)||ids.has(panel.id)||idCounts.get(panel.id)!==1||!validText(panel.panelNumber,200)||/[,;\r\n]/.test(panel.panelNumber)||!Number.isSafeInteger(copy(panel))||copy(panel)<1||copy(panel)>500||parts.has(partIdentity(panel))||panel.cncRecutAggregate||panel.cncRecutPartOf||capReference(panel)||panel.sticker?.role==='cap'||cncAssemblyAreaEvidence(panel)?.role==='cap'||panel.status!=='completed'||!Number.isFinite(Date.parse(panel.completedAt))||panel.panelAreaScope!=='sheet'||Number(panel.totalPanelArea)!==total||stockIdentity(panel)!==stock||!validText(panel.stockItemId||panel.stockVariantId||'',200)||!validText(panel.stockSku||'',200)||![panel.sheetWidth,panel.sheetHeight].every(value=>Number.isFinite(Number(value))&&Number(value)>0)||['quantity','qty'].some(field=>panel[field]!==undefined&&(!['string','number'].includes(typeof panel[field])||Number(panel[field])!==1)))return false;
+  ids.add(panel.id);parts.add(partIdentity(panel));cuts.add(Math.floor(Date.parse(panel.completedAt)/1000));
+ }
+ // Bulk clients can stamp rows a few milliseconds apart during the same cut.
+ // Bind each exact timestamp later, but match the original cut to its second.
+ return cuts.size===1;
+}
+function automaticPlans(store,panels){
+ const groups=new Map(),plans=[],cache=new Map(),idCounts=new Map();
+ for(const panel of panels){if(!object(panel))continue;idCounts.set(panel.id,(idCounts.get(panel.id)||0)+1);const key=physicalSheetKey(panel),rows=groups.get(key)||[];rows.push(panel);groups.set(key,rows);}
+ const projects=store.read('projects',[]),directory=store.read('purchase-request:projects',[]),nameOwners=new Map();
+ for(const project of Array.isArray(projects)?projects:[]){
+  if(project.active===false||!validText(project.id,100))continue;
+  const aliases=[project.name,...(Array.isArray(directory)?directory:[]).filter(row=>project.nexviaProjectPageId&&row.projectPageId===project.nexviaProjectPageId).map(row=>row.name)];
+  for(const alias of aliases){if(!validText(alias,200))continue;const key=normal(alias),owners=nameOwners.get(key)||new Set();owners.add(project.id);nameOwners.set(key,owners);}
+ }
+ const ownerFor=name=>{const owners=nameOwners.get(normal(name));return owners?.size===1?[...owners][0]:null;};
+ for(const [sheet,rows] of groups){
+  if(!automaticSheet(rows,idCounts))continue;
+  const first=rows[0],projectId=ownerFor(first.jobReference);
+  if(!projectId)continue;
+  let plan=null;
+  for(const manifest of CNC_STICKER_AREA_BACKFILLS){
+   if(rows.some(panel=>panel.cncRecutOf)||ownerFor(manifest.project)!==projectId||normal(normalizeCncInput(first).orderNumber)!==normal(normalizeCncInput(manifest).orderNumber)||normal(first.sheetNumber)!==normal(manifest.sheetNumber)||rows.some(panel=>day(panel.completedAt)!==manifest.cutDate)||Number(first.totalPanelArea)!==manifest.sharedAreaM2||Math.max(Number(first.sheetWidth),Number(first.sheetHeight))!==Math.max(manifest.width,manifest.height)||Math.min(Number(first.sheetWidth),Number(first.sheetHeight))!==Math.min(manifest.width,manifest.height)||rows.length!==manifest.parts.length)continue;
+   const parts=rows.map(panel=>{const source=manifest.parts.find(part=>normal(part.reference)===normal(panel.panelNumber)&&part.copyNumber===copy(panel));return source?{panel,areaM2:source.areaM2,page:source.page}:null;});
+   if(parts.every(Boolean))plan={id:manifest.id,projectId,source:manifest.source,parts,kind:'uploaded-sticker-source'};
+  }
+  const affected=rows.some(panel=>panel.cncUnusable)&&rows.some(panel=>!panel.cncUnusable);
+  if(!plan&&affected){
+   // New uploads already have immutable, authenticated sticker receipts. A
+   // complete main-only assignment is independently reconciled to the nesting
+   // total; raw browser metadata and mixed main/cap sheets cannot supply it.
+   const parts=[];let source=null;const reviews=new Set();
+   for(const panel of rows){
+    const context=readCncStickerContext(store,panel,{panels,cache}),receipt=context&&cache.get(context.reviewId),savedSource=receipt?.source;
+    if(context?.role!=='main'||context.mainPanelId!==panel.id||capReference(panel)||!validArea(context.areaM2)||!object(savedSource)||!validText(savedSource.fileName,200)||!/^[a-f0-9]{64}$/.test(savedSource.sha256||'')||!Number.isSafeInteger(savedSource.bytes)||savedSource.bytes<=0||savedSource.bytes>32*1024*1024||source&&source.sha256!==savedSource.sha256){source=null;parts.length=0;break;}
+    source={fileName:savedSource.fileName,sha256:savedSource.sha256,bytes:savedSource.bytes};reviews.add(context.reviewId);
+    const page=receipt.labels?.find(label=>label.labelId===panel.sticker.labelId)?.page;
+    parts.push({panel,areaM2:context.areaM2,...(Number.isSafeInteger(page)&&page>0?{page}:{})});
+   }
+   if(source&&parts.length===rows.length)plan={id:'reviewed-'+hash({sheet,source:source.sha256,reviews:[...reviews].sort()}),projectId,source,parts,kind:'saved-reviewed-stickers'};
+  }
+  if(!plan&&affected){
+   // The area-only importer stores immutable scheduled main-panel areas without
+   // PDF receipts. Complete main-only data may supply the physical allocation
+   // when its complete sum independently reconciles to this original sheet.
+   const parts=rows.map(panel=>({panel,areaM2:cncFabricationAreaFor(panel)?.areaM2}));
+   if(parts.every(part=>validArea(part.areaM2))){
+    const dataHash=hash({sheet,parts:parts.map(({panel,areaM2})=>({id:panel.id,reference:panel.panelNumber,copyNumber:copy(panel),areaM2})).sort((a,b)=>a.id.localeCompare(b.id))});
+    plan={id:'scheduled-'+dataHash,projectId,parts,kind:'immutable-scheduled-areas',dataHash};
+   }
+  }
+  if(plan&&cents(plan.parts.reduce((sum,part)=>sum+part.areaM2,0))===cents(Number(first.totalPanelArea)))plans.push(plan);
+ }
+ return plans;
+}
+
+// The user-authorized source import is maintenance on existing area documents.
+// No cut, stock, QA, dispatch or source CNC record is rewritten. The durable
+// receipt prevents later edits/restores/new identities from silently rebinding.
+export function applyAutomaticCncStickerAreas(store,panels){
+ if(!Array.isArray(panels)||store.env?.READ_ONLY==='true'||typeof store.write!=='function'||typeof store.ctx?.storage?.transactionSync!=='function'||typeof store.audit!=='function')return false;
+ const proposed=automaticPlans(store,panels);if(!proposed.length)return false;
+ let changed=false,lastRevision;
+ for(const proposedPlan of proposed){
+  const key=AUTO_PREFIX+proposedPlan.id;if(store.read(key,null))continue;
+  store.ctx.storage.transactionSync(()=>{
+   if(store.read(key,null))return;
+   const current=store.read('app:cncPanels',[]);if(!Array.isArray(current))return;
+   const plan=automaticPlans(store,current).find(value=>value.id===proposedPlan.id);if(!plan)return;
+   const restoreEpoch=store.read('restoreEpoch',0),revision=store.read('revision',0);if(!validCounter(restoreEpoch)||!validCounter(revision))return;
+   const entries=[];
+   for(const part of plan.parts){const saved=store.read(PREFIX+part.panel.id,null);if(saved&&(!validDocument(saved,part.panel,restoreEpoch)||saved.areaM2!==part.areaM2))return;entries.push({...part,saved});}
+   const now=new Date().toISOString(),source=plan.source?{fileName:plan.source.fileName,sha256:plan.source.sha256}:null,provenance={kind:plan.kind,...(plan.dataHash?{dataHash:plan.dataHash}:{})},bindings=[];
+   for(const {panel,areaM2,page,saved} of entries){
+    const physical=binding(panel);bindings.push({panelId:panel.id,reference:panel.panelNumber,copyNumber:copy(panel),areaM2,...(page?{page}:{}),physicalSignature:hash(physical),areaRevision:saved?.revision||1});
+    if(!saved)store.write(PREFIX+panel.id,{schemaVersion:1,panelId:panel.id,binding:physical,physicalSignature:hash(physical),restoreEpoch,areaM2,revision:1,by:'system:sticker-source',at:now,reason:source?'Automatic exact-sheet import from the supplied sticker PDF':'Automatic reconciliation of the complete immutable scheduled panel areas',...(source?{source}:{}),provenance,automaticSourceId:plan.id,...(page?{sourcePage:page}:{})});
+   }
+   store.write(key,{schemaVersion:1,sourceId:plan.id,kind:plan.kind,...(source?{source}:{}),...(plan.dataHash?{dataHash:plan.dataHash}:{}),projectId:plan.projectId,restoreEpoch,at:now,bindings});
+   store.write('revision',revision+1);
+   store.audit('system:sticker-source','cnc-panel-areas-auto-imported',{sourceId:plan.id,source,projectId:plan.projectId,project:entries[0].panel.jobReference,orderNumber:entries[0].panel.orderNumber,sheetNumber:entries[0].panel.sheetNumber,bindings,revision:revision+1});
+   lastRevision=revision+1;changed=true;
+  });
+ }
+ if(changed)store.broadcastRevision?.(lastRevision);
+ return changed;
+}
+
 export function attestCncPanelAreaCorrections(store,panels){
  if(!Array.isArray(panels))return panels;
+ applyAutomaticCncStickerAreas(store,panels);
  const documents=correctionDocuments(store,panels),restoreEpoch=store.read('restoreEpoch',0),counts=new Map();
  for(const panel of panels)if(panel?.id)counts.set(panel.id,(counts.get(panel.id)||0)+1);
  for(const panel of panels){
