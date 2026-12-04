@@ -60,6 +60,21 @@ function attachmentStrings(attachment){
   return strings;
 }
 
+test('bulk recut pages identify a request and shared evidence without inventing checklist inspections',async()=>{
+  const ids=['panel-record-71','panel-record-72'],reason='These selected panels were damaged and need to be recut.',items=ids.map((id,index)=>{
+    const latest={id:'bulk-attempt-'+index,status:'recut',inspectionType:'bulk-recut',checklistCompleted:false,results:{finish:'pass'},notes:reason,photo:png,checkedBy:'QA coordinator',checkedAt:'2026-10-27T00:00:00Z',bulkRecut:{requestId:'batch-request',panelIds:ids,evidenceScope:'selected-panels'}};
+    return panel(71+index,{id,status:'recut',qaResolved:false,latest,history:[latest]});
+  }),r=report(items),before=JSON.stringify(r),rendered=await readPdf(await createQaReportPdf(r));
+  assert.equal(JSON.stringify(r),before);verifyPanelPages(rendered,r);
+  for(const {text}of rendered.pages){
+    for(const label of ['Bulk recut request','Requested by QA coordinator','Photo of selected panels',reason,'No inspection checklist was completed.'])assert.ok(text.replace(/\s+/g,' ').includes(label),label);
+    assert.doesNotMatch(text,/Latest inspection checks|Inspection 1|\bPass\b|\bN\/A\b/);
+  }
+  const details=rendered.attachments.find(value=>value.fileName==='QA_Details.txt');assert.ok(details);
+  const text=new TextDecoder().decode(details.bytes);assert.match(text,/BULK RECUT REQUEST 1/);assert.match(text,/SHARED PHOTO OF SELECTED PANELS/);assert.match(text,/No inspection checklist was completed/);assert.doesNotMatch(text,/Finish free from damage \[finish\]: pass/);
+  assert.equal(rendered.attachments.filter(value=>Buffer.from(value.bytes).equals(Buffer.from(png.split(',')[1],'base64'))).length,1,'one original shared image is attached and associated with both requests');
+});
+
 test('three ordinary panels produce three branded pages with each panel and its inspection evidence together',async()=>{
   const items=[panel(1),panel(2),panel(3)];items[1].latest.photo=png;
   const r=report(items),before=JSON.stringify(r),rendered=await readPdf(await createQaReportPdf(r));

@@ -120,7 +120,7 @@ export async function createQaReportPdf(report,{readPhoto=async value=>value}={}
       if(entry.addition)details.push(`Addition ID: ${entry.addition.id}`,`Added by: ${entry.addition.addedBy||'Not recorded'}`,`Added at: ${timestamp(entry.addition.addedAt)}`,`Added timestamp: ${entry.addition.addedAt||'Not recorded'}`,`Mutation ID: ${entry.addition.mutationId||'Not recorded'}`);
     }
   }
-  for(const [index,{item,attempts,additions,latestNumber}]of models.entries()){
+  for(const [index,{item,attempts,additions,latest,latestNumber}]of models.entries()){
     details.push('','='.repeat(72),`PANEL ${index+1}: Sheet ${item.sheetNumber||'Not recorded'} · Panel ${item.reference||'Not recorded'}`,`Current status: ${statusLabel(item)}`,'','PANEL METADATA');
     for(const [key,value]of Object.entries(item))if(!['history','latest','qaExemption','qaExemptionHistory','photoAdditions'].includes(key))details.push(`${readableKey(key)}: ${readableValue(value)}`);
     if(item.qaExemption||item.qaExemptionHistory?.length||item.status==='not_required'){
@@ -146,31 +146,32 @@ export async function createQaReportPdf(report,{readPhoto=async value=>value}={}
         for(const [photoIndex,source]of(addition.photos||[]).entries())details.push(`Photo ${photoIndex+1}: ${photos.get(source).fileName}`);
       }
     }
-    details.push('',`Latest inspection: ${latestNumber||'None'} of ${attempts.length}`);
+    details.push('',`${latest?.inspectionType==='bulk-recut'?'Latest bulk recut request':'Latest inspection'}: ${latestNumber||'None'} of ${attempts.length}`);
     if(!attempts.length)details.push(noInspection(item));
     for(const [attemptIndex,attempt]of attempts.entries()){
-      details.push('','-'.repeat(56),`INSPECTION ${attemptIndex+1}${attemptIndex+1===latestNumber?' — LATEST':''}`,`Inspection status: ${statusLabel(attempt)}`);
+      const bulk=attempt.inspectionType==='bulk-recut';
+      details.push('','-'.repeat(56),`${bulk?'BULK RECUT REQUEST':'INSPECTION'} ${attemptIndex+1}${attemptIndex+1===latestNumber?' — LATEST':''}`,`${bulk?'Request':'Inspection'} status: ${statusLabel(attempt)}`);
       for(const [key,value]of Object.entries(attempt))if(!['results','notes','overrideReason','photo','photos'].includes(key))details.push(`${readableKey(key)}: ${readableValue(value)}`);
       details.push('','CHECKLIST RESULTS');
-      const results=Object.entries(attempt.results||{});
-      if(!results.length)details.push('No checklist results recorded.');
+      const results=bulk?[]:Object.entries(attempt.results||{});
+      if(!results.length)details.push(bulk?'No inspection checklist was completed for this bulk recut request.':'No checklist results recorded.');
       for(const [key,value]of results)details.push(`${labels[key]||key} [${key}]: ${readableValue(value)}`);
       if(attempt.notes)details.push('','NOTES',attempt.notes);
       if(attempt.overrideReason)details.push('','ADMINISTRATOR OVERRIDE',attempt.overrideReason);
       const originalPhotos=basePhotos(attempt);
-      if(originalPhotos.length)details.push('','ORIGINAL INSPECTION EVIDENCE ATTACHMENTS',...originalPhotos.map(source=>photos.get(source).fileName));
-      for(const addition of additionsFor(attempt,additions))details.push('','ADDITIONAL EVIDENCE FOR THIS INSPECTION',`Addition: ${addition.id}`,...(addition.photos||[]).map(source=>photos.get(source).fileName));
+      if(originalPhotos.length)details.push('',bulk&&attempt.bulkRecut?.evidenceScope==='selected-panels'?'SHARED PHOTO OF SELECTED PANELS':'ORIGINAL INSPECTION EVIDENCE ATTACHMENTS',...originalPhotos.map(source=>photos.get(source).fileName));
+      for(const addition of additionsFor(attempt,additions))details.push('',bulk?'ADDITIONAL EVIDENCE FOR THIS REQUEST':'ADDITIONAL EVIDENCE FOR THIS INSPECTION',`Addition: ${addition.id}`,...(addition.photos||[]).map(source=>photos.get(source).fileName));
     }
   }
   await doc.attach(new TextEncoder().encode(details.join('\n')+'\n'),'QA_Details.txt',{mimeType:'text/plain',description:'Complete UTF-8 QA snapshot: panel metadata, all inspection history, check results, notes, overrides and original evidence register'});
 
   for(const [index,{item,attempts,latest,latestPhotos,inlinePhoto,inlineAddition,latestNumber}]of models.entries()){
     overflow=false;
-    const page=doc.addPage([842,595]),left=34,leftWidth=430,right=484,rightWidth=324,columnTop=344,bottom=78,notRequired=item.status==='not_required',exemption=notRequired?item.qaExemption:null;
+    const page=doc.addPage([842,595]),left=34,leftWidth=430,right=484,rightWidth=324,columnTop=344,bottom=78,notRequired=item.status==='not_required',exemption=notRequired?item.qaExemption:null,bulkRecut=!notRequired&&latest?.inspectionType==='bulk-recut';
     page.drawRectangle({x:0,y:591,width:842,height:4,color:cyan});
     page.drawImage(logo,{x:34,y:522,width:124,height:124*logo.height/logo.width});
     page.drawText('ORDER QA REPORT',{x:192,y:556,font,size:17,color:charcoal});
-    page.drawText(notRequired?'One panel per page · QA requirement and exemption details':'One panel per page · Latest inspection and supporting evidence',{x:192,y:538,font,size:9,color:ink});
+    page.drawText(notRequired?'One panel per page · QA requirement and exemption details':bulkRecut?'One panel per page · Bulk recut request and supporting evidence':'One panel per page · Latest inspection and supporting evidence',{x:192,y:538,font,size:9,color:ink});
     page.drawText('Generated '+timestamp(report.generatedAt),{x:192,y:521,font,size:9,color:charcoal});
     page.drawLine({start:{x:34,y:508},end:{x:808,y:508},thickness:1.5,color:cyan});
     textBox(page,'Project: '+(report.project||'Not recorded'),34,496,570,2,10);
@@ -188,12 +189,12 @@ export async function createQaReportPdf(report,{readPhoto=async value=>value}={}
     if(notRequired){
       textBox(page,'Exempted by '+(exemption?.by||'Not recorded'),right,382,rightWidth,1,9.2);
       textBox(page,timestamp(exemption?.at),right,369.8,rightWidth,1,9.2);
-    }else textBox(page,latest?`QA: ${latest.checkedBy||'Not recorded'} · ${timestamp(latest.checkedAt)}\nInspection ${latestNumber} of ${attempts.length} · ${statusLabel(latest)}`:'QA: Not inspected',right,382,rightWidth,2,9.2);
-    sectionHeader(page,notRequired?'QA requirement':'Latest inspection checks',left,columnTop,leftWidth);
-    if(!notRequired)textBox(page,'Result',left+356,columnTop-5,66,1,9.2,white);
+    }else textBox(page,latest?`${bulkRecut?'Requested by':'QA:'} ${latest.checkedBy||'Not recorded'} · ${timestamp(latest.checkedAt)}\n${bulkRecut?'QA record':'Inspection'} ${latestNumber} of ${attempts.length} · ${statusLabel(latest)}`:'QA: Not inspected',right,382,rightWidth,2,9.2);
+    sectionHeader(page,notRequired?'QA requirement':bulkRecut?'Bulk recut request':'Latest inspection checks',left,columnTop,leftWidth);
+    if(!notRequired&&!bulkRecut)textBox(page,'Result',left+356,columnTop-5,66,1,9.2,white);
     let checkY=columnTop-23;
-    const results=notRequired?[]:Object.entries(latest?.results||{});
-    if(!results.length){page.drawRectangle({x:left,y:checkY-52,width:leftWidth,height:52,borderWidth:.5,borderColor:rule});textBox(page,notRequired?noInspection(item):latest?'No checklist results recorded.':noInspection(item),left+8,checkY-9,leftWidth-16,3,9.3);}
+    const results=notRequired||bulkRecut?[]:Object.entries(latest?.results||{});
+    if(!results.length){page.drawRectangle({x:left,y:checkY-52,width:leftWidth,height:52,borderWidth:.5,borderColor:rule});textBox(page,notRequired?noInspection(item):bulkRecut?'Panel sent to recut. No inspection checklist was completed.':latest?'No checklist results recorded.':noInspection(item),left+8,checkY-9,leftWidth-16,3,9.3);}
     for(const [resultIndex,[key,value]]of results.entries()){
       const lines=fit(labels[key]||key,338,9.3,2),result=value==='pass'?'Pass':value==='fail'?'Fail':value==='na'?'N/A':String(value??'Not recorded'),height=Math.max(23,lines.length*12+8),remaining=results.length-resultIndex;
       if(checkY-height<(remaining>1?bottom+24:bottom)){
@@ -215,7 +216,7 @@ export async function createQaReportPdf(report,{readPhoto=async value=>value}={}
     const photo=!notRequired&&inlinePhoto?photos.get(inlinePhoto):null;
     let notesTop=columnTop;
     if(photo){
-      sectionHeader(page,inlineAddition?'QA photo · Added after inspection':'QA photo · Latest inspection',right,columnTop,rightWidth);
+      sectionHeader(page,inlineAddition?(bulkRecut?'QA photo · Added after request':'QA photo · Added after inspection'):bulkRecut&&latest?.photo&&inlinePhoto===latest.photo&&latest.bulkRecut?.evidenceScope==='selected-panels'?'Photo of selected panels':'QA photo · Latest inspection',right,columnTop,rightWidth);
       page.drawRectangle({x:right,y:187,width:rightWidth,height:134,color:rgb(.96,.97,.97),borderWidth:.5,borderColor:rule});
       if(photo.image){const scale=Math.min((rightWidth-12)/photo.image.width,122/photo.image.height),width=photo.image.width*scale,height=photo.image.height*scale;page.drawImage(photo.image,{x:right+(rightWidth-width)/2,y:187+(134-height)/2,width,height});}
       else textBox(page,'Original WebP evidence is attached.\nOpen the attachment to view the photo.',right+12,288,rightWidth-24,4,9.4);
@@ -225,7 +226,7 @@ export async function createQaReportPdf(report,{readPhoto=async value=>value}={}
     sectionHeader(page,notRequired?'Exemption reason':'Notes and follow-up',right,notesTop,rightWidth);
     const notesHeight=notesTop-23-bottom,maxNoteLines=Math.max(1,Math.floor((notesHeight-10)/12));
     textBox(page,notes.length?notes.join('\n'):'No inspection notes recorded.',right+8,notesTop-31,rightWidth-16,maxNoteLines,9.3,ink,12);
-    const notice=overflow?'Some text is abbreviated (… / □). Complete details and evidence are attached.':notRequired?'Full exemption history and reason are attached in QA_Details.txt.':'Full history, notes and original photos are attached; this page shows the latest inspection.';
+    const notice=overflow?'Some text is abbreviated (… / □). Complete details and evidence are attached.':notRequired?'Full exemption history and reason are attached in QA_Details.txt.':bulkRecut?'Full request history, recut reason and shared evidence are attached.':'Full history, notes and original photos are attached; this page shows the latest inspection.';
     page.drawText(notice,{x:34,y:61,font,size:8,color:ink});
     page.drawText('Full details: QA Centre and QA_Details.txt · Open PDF attachments to view original evidence.',{x:34,y:49,font,size:8,color:ink});
     page.drawLine({start:{x:34,y:35},end:{x:808,y:35},thickness:.5,color:rule});
