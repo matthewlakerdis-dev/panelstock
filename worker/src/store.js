@@ -2,6 +2,7 @@ import {scheduleAdminComments} from './schedule-admin-comments.js';
 import {qaExcelSettings,saveQaExcelConnection,readQaExcelFeed} from './qa-excel.js';
 import {panelProgress} from './panel-progress.js';
 import {qaRecutCandidates,selectQaRecutReplacement} from './qa-recut-selection.js';
+import {previewQaBulkRecut,sendQaBulkRecut} from './qa-bulk-recut.js';
 import {cncRecutQueue,reportCncRecuts,scheduleCncRecuts,cncRecutPhoto,routeQaFailureToCnc,isQaCncRecut,qaCncRecutFields} from './cnc-recuts.js';
 import {assertCncRecutWrite,assertCncRecutCompletions} from './cnc-recut-write-guard.js';
 import {handleFabricationDisplay,readPublicFabricationDisplay} from './fabrication-display.js';
@@ -1038,6 +1039,8 @@ export class InventoryStore extends DurableObject {
       if(path==='/qa/excel/settings'&&method==='GET')return ok(qaExcelSettings(this,actor));
       if(path==='/qa/excel/settings'&&method==='POST')return ok(saveQaExcelConnection(this,body,actor));
       if(path==='/qa/queue' && method==='GET') return ok({ok:true,...qaQueueView(this.qaItemsFor(actor,{migrate:false}))});
+      if(path==='/qa/panels/bulk-recut/preview'&&method==='POST')return ok(previewQaBulkRecut(this,body,actor));
+      if(path==='/qa/panels/bulk-recut'&&method==='POST')return ok(await sendQaBulkRecut(this,body,actor));
       if(path.startsWith('/qa/items/') && method==='GET'){
         this.requireTask(actor,'factory.qa');
         const match=path.match(/^\/qa\/items\/([^/]+)$/);let id;
