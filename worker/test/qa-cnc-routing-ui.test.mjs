@@ -69,3 +69,28 @@ for(const [surface,file] of surfaces){
   for(const item of [{kind:'metalwork',status:'recut'},{kind:'panel',status:'recut',qaAssembly:{role:'cap'}}])assert.equal(selectionAllowed(source,surface,item),false);
  });
 }
+
+function areaOps(source,isAdmin=true){
+ const names=['openPanelArea','savePanelArea','areaAction'],lines=names.map(name=>source.split('\n').find(value=>value.includes('const '+name+'=')));assert.ok(lines.every(Boolean));
+ const events=[],requests=[];let areaReads=0;
+ const context={h:(type,props,...children)=>({type,props:props||{},children}),isAdmin,canManage:isAdmin,saving:false,panelAreaBusy:false,panelAreaLock:{current:false},panelAreaVersion:{current:0},panelAreaTarget:null,photoSession:{current:{active:true}},PanelStock:{username:'inspector'},username:'inspector',qaCurrent:()=>true,BAKED_WORKER_URL:'https://api.example',loadVersion:{current:0},loadFlight:{current:null},cancelQueue:()=>events.push('cancel'),setLoading:()=>{},setItems:()=>{},areaFormFor:item=>({areaM2:item.panelArea?.areaM2||''}),areaValue:()=>{areaReads++;return {method:'manual',areaM2:1};},areaBody:item=>({panelArea:{method:'manual',areaM2:1},cutAt:item.cutAt||null}),setPanelAreaTarget:item=>{context.panelAreaTarget=item;events.push(['target',item]);},setPanelAreaForm:value=>events.push(['form',value]),setPanelAreaBusy:value=>events.push(['busy',value]),setNotice:value=>events.push(['notice',value])};
+ const request=async(url,options)=>{requests.push({url,options});return {response:{ok:true},result:{item:{id:context.panelAreaTarget.id,panelArea:{method:'manual',areaM2:1}}}};};context.qaFetchJson=request;context.requestJson=request;
+ const api=vm.runInNewContext(lines.join('\n')+'\n({openPanelArea,savePanelArea,areaAction})',context);
+ return {...api,context,events,requests,areaReads:()=>areaReads};
+}
+for(const [surface,file] of surfaces){
+ const source=fs.readFileSync(file,'utf8');
+ test(surface+' prevents QA m² changes for a main panel already queued for CNC recut',async()=>{
+  for(const isAdmin of [false,true])for(const status of ['awaiting','approved']){
+   const f=areaOps(source,isAdmin),item={id:'queued',kind:'panel',status,qaStandaloneRequired:true,cncRecutQueued:true,panelArea:{areaM2:1}};
+   assert.equal(f.areaAction(item),false,'the routed main has no Add/Edit m² action');
+   f.openPanelArea(item);assert.equal(f.context.panelAreaTarget,null);assert.equal(f.events.some(value=>Array.isArray(value)&&value[0]==='form'),false);
+   f.context.panelAreaTarget=item;let prevented=0;await f.savePanelArea({preventDefault(){prevented++;}});
+   assert.equal(prevented,1);assert.equal(f.areaReads(),0,'a routed stale save stops before evaluating or posting the area');assert.equal(f.requests.length,0);assert.equal(f.context.panelAreaLock.current,false);assert.equal(f.events.some(value=>Array.isArray(value)&&value[0]==='busy'),false);
+   assert.ok(f.events.some(value=>Array.isArray(value)&&value[0]==='notice'&&value[1]==='This panel is awaiting a CNC recut; its area cannot be edited in QA.'));
+  }
+  const f=areaOps(source),ordinary={id:'ordinary',kind:'panel',status:'awaiting',qaStandaloneRequired:true,cutAt:'2026-12-04T00:00:00Z'};
+  const action=f.areaAction(ordinary);assert.equal(action.type,'button');assert.equal(action.children.join(''),'Add m²');action.props.onClick();assert.strictEqual(f.context.panelAreaTarget,ordinary);
+  await f.savePanelArea({preventDefault(){}});assert.equal(f.requests.length,1);assert.equal(f.requests[0].url,'https://api.example/qa/panels/area?view=queue');assert.equal(JSON.parse(f.requests[0].options.body).id,ordinary.id);
+ });
+}
