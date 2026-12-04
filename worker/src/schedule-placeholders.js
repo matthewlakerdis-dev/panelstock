@@ -10,7 +10,7 @@ export function createSchedulePlaceholders(store,input,actor){
  const weekdays=store.scheduleSettings().visibleWeekdays,dates=[];
  for(let offset=0;offset<span;offset++){const date=new Date(first+'T00:00:00Z');date.setUTCDate(date.getUTCDate()+offset);if(input.includeNonWorkingDays===true||weekdays.includes(date.getUTCDay()))dates.push(date.toISOString().slice(0,10));}
  check(dates.length>0,'There are no selected working days in this range. Change the dates or include hidden days');check(dates.length*usernames.length<=500,'Book up to 500 person-days at a time');
- const drafts=usernames.map(assignedUsername=>store.scheduleValue({...input,isPlaceholder:true,assignedUsername,date:first}));
+ const drafts=usernames.map(assignedUsername=>store.scheduleValue({...input,isPlaceholder:true,assignedUsername,date:first},{},actor));
  const fingerprint=JSON.stringify({drafts,dates}),key='schedule-placeholder-batch:'+actor.username+':'+input.placeholderBatchId,previous=store.read(key,null);
  if(previous){check(previous.fingerprint===fingerprint,'This planned task request changed after saving. Refresh the schedule before creating another reservation',409);return {ok:true,duplicate:true,createdCount:previous.entryIds.length,entries:store.scheduleEntriesFor(actor)};}
  const now=new Date().toISOString(),created=drafts.flatMap(draft=>dates.map(date=>({...draft,date,id:crypto.randomUUID(),placeholderBatchId:input.placeholderBatchId,createdAt:now,createdBy:actor.username,updatedAt:now,updatedBy:actor.username}))),entries=[...store.read('schedule',[]),...created];

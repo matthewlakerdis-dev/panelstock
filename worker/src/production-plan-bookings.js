@@ -85,6 +85,7 @@ export function syncProductionBookings(store,order,dates,actor,now,onlyStage){
    date:row.date,...slot,assignedResourceType:'person',assignedUsername:person.username,assignedTo:person.displayName,
    status:'planned',scheduleType:stageTypes[stage]||'general',
    notes:confirmedTime&&slot.startTime!==confirmedTime?'Confirmed site delivery time: '+confirmedTime+'. Review this booking time.':'',
+   adminComments:previous?.adminComments||'',
    createdAt:previous?.createdAt||now,createdBy:previous?.createdBy||actor.username,updatedAt:now,updatedBy:actor.username
   });
  }

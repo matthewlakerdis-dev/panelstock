@@ -1,3 +1,4 @@
+import {scheduleAdminComments} from '../src/schedule-admin-comments.js';
 import {test} from 'node:test';
 import {productionBookingTaskTypes} from '../src/production-plan-bookings.js';
 import assert from 'node:assert/strict';
@@ -6,7 +7,7 @@ import vm from 'node:vm';
 const source=fs.readFileSync(new URL('../src/store.js',import.meta.url),'utf8');
 function store(){
  const methods=['scheduleOrders','scheduleOrderTitle','scheduleEntries','scheduleValue'].map(name=>{const a=source.indexOf('  '+name+'('),b=a+3+source.slice(a+3).search(/\n  (?=[a-zA-Z])/);return source.slice(a,b);}).join('\n');
- const Store=vm.runInNewContext('(class {'+methods+'})',{productionBookingTaskTypes,normalizeUsername:v=>v,check:(ok,message)=>{if(!ok)throw Error(message);}});
+ const Store=vm.runInNewContext('(class {'+methods+'})',{scheduleAdminComments,productionBookingTaskTypes,normalizeUsername:v=>v,check:(ok,message)=>{if(!ok)throw Error(message);}});
  const value=new Store();value.read=()=>[{id:'o1',projectId:'p1',project:'One',orderNumber:'12',orderType:'Panels',items:[{description:'Private detail'}]},{id:'o2',project:'  TWO ',orderNumber:'3',orderType:'Other',orderTypeOther:'Brackets'}];value.scheduleProjects=()=>[{id:'p1',name:'One'},{id:'p2',name:'Two'},{id:'factory',name:'Factory/Production',scheduleOnly:true}];value.scheduleAllPeople=()=>[{username:'person',displayName:'Person'}];value.orderProjectKey=v=>String(v||'').trim().toLowerCase();return value;
 }
 const input={projectId:'p1',orderId:'o1',assignedUsername:'person',date:'2026-11-06'};
@@ -54,4 +55,15 @@ test('each linked production stage has its own task type, including existing boo
  const result=value.scheduleEntries();assert.equal(new Set(result.map(row=>row.scheduleType)).size,7);
  for(const entry of result){const previous=before.find(row=>row.id===entry.id);assert.equal(entry.scheduleType,productionBookingTaskTypes[entry.productionPlanStage]);assert.equal(entry.date,previous.date);assert.equal(entry.notes,previous.notes);assert.equal(entry.assignedUsername,previous.assignedUsername);}
  assert.deepEqual(entries,before);
+});
+
+test('admin comments are separate, admin-only and retained on ordinary edits',()=>{
+ const value=store(),admin={isAdmin:true},existing={adminComments:'Material missing'};
+ assert.equal(value.scheduleValue({...input,notes:'Normal note',adminComments:'  Material missing  '},{},admin).adminComments,'Material missing');
+ assert.equal(value.scheduleValue(input,existing).adminComments,'Material missing');
+ assert.equal(value.scheduleValue({...input,adminComments:'Material missing'},existing).adminComments,'Material missing');
+ assert.throws(()=>value.scheduleValue({...input,adminComments:'Changed'},existing),/Only an admin/);
+ assert.throws(()=>value.scheduleValue({...input,adminComments:''},existing),/Only an admin/);
+ assert.equal(value.scheduleValue({...input,adminComments:''},existing,admin).adminComments,'');
+ assert.throws(()=>value.scheduleValue({...input,adminComments:'x'.repeat(2001)},{},admin),/2000/);
 });
