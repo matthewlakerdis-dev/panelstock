@@ -2,7 +2,9 @@
   'use strict';
   const normal=value=>String(value==null?'':value).normalize('NFKC').trim().replace(/\s+/g,' ').toLocaleLowerCase('en-AU');
   const uuid=()=>root.crypto&&typeof root.crypto.randomUUID==='function'?root.crypto.randomUUID():'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const n=Math.floor(Math.random()*16);return(c==='x'?n:(n&3)|8).toString(16);});
-  const sameScope=(a,b)=>normal(a.project??a.jobReference)===normal(b.project??b.jobReference)&&normal(a.orderNumber)===normal(b.orderNumber);
+  const scopeKey=item=>JSON.stringify([normal(item.project??item.jobReference),normal(item.orderNumber)]);
+  const sameScope=(a,b)=>scopeKey(a)===scopeKey(b);
+  const canSelect=item=>item.status==='awaiting_nesting'&&!item.requiresPanelReview;
   const active=item=>item&&item.status!=='closed';
   const statusLabel=value=>({awaiting_nesting:'Awaiting nesting',scheduled:'Scheduled for recut',awaiting_qa:'Replacement awaiting QA',closed:'Replacement QA approved'})[value]||'Review recut';
   const partLabel=part=>String(part.reference||part.panelNumber||'');
@@ -87,9 +89,72 @@
     return h('div',{style:{position:'fixed',inset:0,zIndex:60,background:'rgba(15,23,42,.45)',padding:12,display:'flex',alignItems:'center',justifyContent:'center'},onClick:close},h('section',{ref:dialog,role:'dialog','aria-modal':true,'aria-labelledby':'cnc-recut-title',onKeyDown:keyDown,onClick:event=>event.stopPropagation(),style:{...css.card,width:'100%',maxWidth:600,maxHeight:'92vh',overflowY:'auto',padding:18}},h('div',{style:{...css.row,justifyContent:'space-between'}},h('h2',{id:'cnc-recut-title',style:{fontSize:18,fontWeight:700,margin:0}},'Report unusable panels'),h('button',{type:'button',style:css.button,disabled:busy||photoBusy,onClick:close,'aria-label':'Close unusable panel report'},'Close')),h('p',{style:css.muted},`${scope.project||scope.jobReference||'No project'} · Order ${scope.orderNumber} · Sheet ${scope.sheetNumber}`),h('p',{style:{fontSize:14,lineHeight:1.5}},'Choose only the damaged parts. They will be held from QA and added to the recut queue.'),!data?h('div',null,error?h('p',{role:'alert',style:css.error},error):h('p',{role:'status',style:css.muted},'Loading the current sheet…'),h('button',{type:'button',style:css.button,onClick:load},'Refresh sheet')):h('form',{onSubmit:save},h('fieldset',{disabled:busy||photoBusy,style:{border:0,padding:0,margin:0}},h('legend',{style:{fontSize:14,fontWeight:600,marginBottom:8}},'Parts on this sheet'),!parts.length&&h('p',{style:css.muted},'No current parts are available on this sheet.'),h('div',{style:{maxHeight:'32vh',overflowY:'auto',border:'1px solid #e2e8f0',borderRadius:8}},parts.map(part=>h('label',{key:part.key,style:{display:'flex',alignItems:'center',gap:12,minHeight:48,padding:'10px 12px',borderBottom:'1px solid #f1f5f9',opacity:part.unusable?0.65:1}},h('input',{type:'checkbox',checked:selection.includes(part.key),disabled:part.unusable,onChange:event=>{setSelection(current=>event.target.checked?[...current,part.key]:current.filter(key=>key!==part.key));resetMutation();},style:{width:20,height:20,flexShrink:0},'aria-label':'Recut '+partLabel(part)}),h('span',{style:{minWidth:0,overflowWrap:'anywhere',fontSize:14}},partLabel(part),part.unusable&&h('small',{style:{display:'block',color:'#9a3412'}},'Already marked unusable'))))),chosen.some(part=>part.combinedCount>1)&&h('p',{style:{...css.muted,color:'#9a3412'}},'This older record contains several IDs. Individual panel m² may need review after saving.'),h('label',{style:{display:'block',fontSize:14,fontWeight:600,marginTop:14}},'Reason for recut',h('textarea',{required:true,maxLength:500,rows:3,value:reason,onChange:event=>{setReason(event.target.value);resetMutation();},placeholder:'Describe what made these parts unusable',style:{...css.field,minHeight:88,marginTop:6}})),hasPending&&h('label',{style:{display:'flex',gap:10,alignItems:'flex-start',minHeight:44,marginTop:12,fontSize:14}},h('input',{type:'checkbox',checked:completeSheet,onChange:event=>{setCompleteSheet(event.target.checked);resetMutation();},style:{width:20,height:20,flexShrink:0,marginTop:2}}),h('span',null,'Finish cutting this sheet',h('small',{style:{...css.muted,display:'block'}},'The other pending parts will be completed normally. Untick if cutting is still in progress.'))),hasPending&&completeSheet&&renderOffcuts(),h('div',{style:{...css.row,marginTop:12}},h('label',{style:{...css.button,display:'inline-flex',alignItems:'center',gap:8}},photoBusy?'Preparing photo…':'Add photo (optional)',h('input',{type:'file',accept:'image/*',capture:'environment',onChange:choosePhoto,style:{position:'absolute',width:1,height:1,opacity:0}})),photo&&h('button',{type:'button',style:css.button,onClick:()=>{setPhoto('');resetMutation();}},'Remove photo')),photo&&h('img',{src:photo,alt:'Damaged panel photo ready to save',style:{width:120,maxHeight:120,objectFit:'cover',borderRadius:8,marginTop:8}})),error&&h('div',null,h('p',{role:'alert',style:css.error},error),h('button',{type:'button',style:css.button,disabled:busy||photoBusy,onClick:load},'Refresh sheet and review selections')),h('div',{style:{...css.row,justifyContent:'flex-end',marginTop:16}},h('button',{type:'button',style:css.button,disabled:busy||photoBusy,onClick:close},'Cancel'),h('button',{type:'submit',style:css.primary,disabled:busy||photoBusy||!chosen.length||!reason.trim()},busy?'Saving…':`Request recut${chosen.length?' ('+chosen.length+')':''}`)),h('p',{style:css.muted},'Original cutting and material usage stay in the history. Only the selected parts are marked unusable.'))));
   }
   function Queue({React,data,query='',isAdmin,onRefresh,onUpload}){
-    const h=React.createElement,[selection,setSelection]=React.useState([]),[notice,setNotice]=React.useState(''),items=(data?.items||[]).filter(active),visible=items.filter(item=>`${item.reference} ${item.project} ${item.orderNumber} ${item.sheetNumber} ${item.material||''} ${item.color||''} ${item.reason||''}`.toLowerCase().includes(query.trim().toLowerCase())),chosen=items.filter(item=>selection.includes(item.id)&&item.status==='awaiting_nesting');
-    function toggle(item,checked){if(checked&&chosen.length&&!sameScope(chosen[0],item)){setNotice('Choose recuts from one project and order for each CNC PDF.');return;}setNotice('');setSelection(current=>checked?[...current,item.id]:current.filter(id=>id!==item.id));}
-    return h('section',{'aria-label':'Panels needing recut',style:{padding:12}},h('div',{style:{...css.row,justifyContent:'space-between',marginBottom:12}},h('div',null,h('h2',{style:{fontSize:16,fontWeight:700,margin:0}},'Needs recut'),h('p',{style:css.muted},'Select awaiting-nesting requests from one order, then upload their recut CNC PDF.')),h('button',{type:'button',style:css.button,onClick:onRefresh},'Refresh recuts')),notice&&h('p',{role:'alert',style:css.error},notice),isAdmin&&h('button',{type:'button',disabled:!chosen.length,style:{...css.primary,marginBottom:14},onClick:()=>onUpload({items:chosen,requestIds:chosen.map(item=>item.id),revision:data.revision,restoreEpoch:data.restoreEpoch,mutationId:uuid()})},'Upload recut CNC PDF'+(chosen.length?' ('+chosen.length+')':'')),!visible.length?h('p',{style:{...css.muted,padding:16}},items.length?'No recuts match this search.':'No panels currently need recutting.'):h('div',{style:{display:'grid',gap:10}},visible.map(item=>h('article',{key:item.id,style:css.card},h('div',{style:{...css.row,alignItems:'flex-start'}},isAdmin&&item.status==='awaiting_nesting'&&h('label',{style:{minWidth:44,minHeight:44,display:'flex',alignItems:'center',justifyContent:'center'}},h('input',{type:'checkbox',checked:selection.includes(item.id),onChange:event=>toggle(item,event.target.checked),'aria-label':'Select recut '+partLabel(item),style:{width:20,height:20}})),h('div',{style:{flex:1,minWidth:0}},h('strong',{style:{fontSize:14,overflowWrap:'anywhere'}},partLabel(item)),item.source==='qa'&&h('span',{'aria-label':'Recut source: QA failure',style:{...css.badge,marginLeft:8}},'QA failure'),item.source==='qa'&&h('p',{style:{...css.muted,margin:'5px 0'}},'Requested after a failed QA inspection.'),h('p',{style:{...css.muted,margin:'5px 0'}},`${item.project||'No project'} · Order ${item.orderNumber} · Original sheet ${item.sheetNumber}`),h('p',{style:{...css.muted,margin:'5px 0'}},[item.color,item.material,item.thickness?item.thickness+' mm':''].filter(Boolean).join(' · ')),h('p',{style:{fontSize:13,lineHeight:1.5,margin:'5px 0',overflowWrap:'anywhere'}},item.reason)),h('span',{style:css.badge},statusLabel(item.status)))))));
+    const h=React.createElement;
+    const [selection,setSelection]=React.useState({batchKey:'',ids:new Set()});
+    const [notice,setNotice]=React.useState('');
+    const items=(data?.items||[]).filter(active);
+    const search=query.trim().toLowerCase();
+    const visible=items.filter(item=>`${item.reference} ${item.project} ${item.orderNumber} ${item.sheetNumber} ${item.material||''} ${item.color||''} ${item.reason||''}`.toLowerCase().includes(search));
+    const batches=new Map();
+    for(const item of items){
+      if(!canSelect(item))continue;
+      const key=scopeKey(item);
+      if(!batches.has(key))batches.set(key,[]);
+      batches.get(key).push(item);
+    }
+    const batch=batches.get(selection.batchKey)||[];
+    const chosen=batch.filter(item=>selection.ids.has(item.id));
+    const wholeBatch=chosen.length>0&&chosen.length===batch.length;
+    const overUploadLimit=chosen.length>500;
+
+    function selectBatch(key){
+      setNotice('');
+      setSelection({batchKey:key,ids:new Set((batches.get(key)||[]).map(item=>item.id))});
+    }
+    function toggle(item,checked){
+      const key=scopeKey(item);
+      if(checked&&chosen.length&&selection.batchKey!==key){
+        setNotice('Choose recuts from one project and order for each CNC PDF.');
+        return;
+      }
+      setNotice('');
+      setSelection(current=>{
+        const ids=new Set(current.batchKey===key?current.ids:[]);
+        if(checked)ids.add(item.id);
+        else ids.delete(item.id);
+        return {batchKey:key,ids};
+      });
+    }
+    function renderItem(item){
+      return h('article',{key:item.id,style:css.card},
+        h('div',{style:{...css.row,alignItems:'flex-start'}},
+          isAdmin&&canSelect(item)&&h('label',{style:{minWidth:44,minHeight:44,display:'flex',alignItems:'center',justifyContent:'center'}},
+            h('input',{type:'checkbox',checked:selection.batchKey===scopeKey(item)&&selection.ids.has(item.id),onChange:event=>toggle(item,event.target.checked),'aria-label':'Select recut '+partLabel(item),style:{width:20,height:20}})),
+          h('div',{style:{flex:1,minWidth:0}},
+            h('strong',{style:{fontSize:14,overflowWrap:'anywhere'}},partLabel(item)),
+            item.source==='qa'&&h('span',{'aria-label':'Recut source: QA failure',style:{...css.badge,marginLeft:8}},'QA failure'),
+            item.source==='qa'&&h('p',{style:{...css.muted,margin:'5px 0'}},'Requested after a failed QA inspection.'),
+            h('p',{style:{...css.muted,margin:'5px 0'}},`${item.project||'No project'} · Order ${item.orderNumber} · Original sheet ${item.sheetNumber}`),
+            h('p',{style:{...css.muted,margin:'5px 0'}},[item.color,item.material,item.thickness?item.thickness+' mm':''].filter(Boolean).join(' · ')),
+            h('p',{style:{fontSize:13,lineHeight:1.5,margin:'5px 0',overflowWrap:'anywhere'}},item.reason),
+            item.requiresPanelReview===true&&h('p',{style:css.muted},item.nestingBlockedReason||'Review this panel before nesting.')),
+          h('span',{style:css.badge},statusLabel(item.status))));
+    }
+    return h('section',{'aria-label':'Panels needing recut',style:{padding:12}},
+      h('div',{style:{...css.row,justifyContent:'space-between',marginBottom:12}},
+        h('div',null,h('h2',{style:{fontSize:16,fontWeight:700,margin:0}},'Needs recut'),
+          isAdmin&&h('p',{style:css.muted},'Select a batch to include all its eligible recuts across every sheet, or tick individual requests.')),
+        h('button',{type:'button',style:css.button,onClick:onRefresh},'Refresh recuts')),
+      isAdmin&&h('div',{style:{...css.row,alignItems:'flex-end',marginBottom:14}},
+        batches.size>0&&h('label',{style:{minWidth:0,maxWidth:'100%',fontSize:14,fontWeight:600}},'Select original batch',
+          h('select',{'aria-label':'Select original batch',style:{...css.field,display:'block',marginTop:4},value:wholeBatch?selection.batchKey:'',onChange:event=>selectBatch(event.target.value)},
+            h('option',{value:''},'Choose a project and order'),
+            Array.from(batches,([key,requests])=>h('option',{key,value:key},`${requests[0].project||requests[0].jobReference||'No project'} · Order ${requests[0].orderNumber} (${requests.length} awaiting)`)))),
+        h('button',{type:'button',disabled:!chosen.length||overUploadLimit,style:css.primary,onClick:()=>onUpload({items:chosen,requestIds:chosen.map(item=>item.id),revision:data.revision,restoreEpoch:data.restoreEpoch,mutationId:uuid()})},'Upload recut CNC PDF'+(chosen.length?' ('+chosen.length+')':''))),
+      notice&&h('p',{role:'alert',style:css.error},notice),
+      overUploadLimit&&h('p',{role:'alert',style:css.error},'A recut CNC PDF can include up to 500 requests. Untick requests to schedule this batch in smaller uploads.'),
+      !visible.length?h('p',{style:{...css.muted,padding:16}},items.length?'No recuts match this search.':'No panels currently need recutting.'):
+        h('div',{style:{display:'grid',gap:10}},visible.map(renderItem)));
   }
   function ImportReview({React,plan,onChange,disabled}){
     const h=React.createElement,rowView=row=>{const assignment=plan.assignments[row.targetKey];return h('label',{key:row.targetKey,style:{display:'block',marginTop:12,fontSize:14,fontWeight:600}},`${row.panelNumber}`,h('select',{'aria-label':'Recut request for '+row.panelNumber,value:assignment?.requestId||'',disabled,onChange:event=>onChange(row.targetKey,event.target.value),style:{...css.field,marginTop:6}},h('option',{value:''},'Choose a recut request'),...(assignment?.candidates||[]).map(item=>h('option',{key:item.id,value:item.id},partLabel(item)+' · Original sheet '+item.sheetNumber))),assignment?.error&&h('small',{style:{display:'block',color:'#b91c1c',fontWeight:400,marginTop:4}},assignment.error));};

@@ -80,6 +80,60 @@ test('the same tracker queue selects one order and excludes scheduled or closed 
  f.nodes().find(node=>node.props?.['aria-label']==='Select recut A-1').props.onChange({target:{checked:true}});f.settle();f.nodes().find(node=>node.props?.['aria-label']==='Select recut B-1').props.onChange({target:{checked:true}});f.settle();assert.ok(f.nodes().some(node=>node.props?.role==='alert'&&f.text(node).includes('one project and order')));assert.equal(f.nodes().some(node=>node.props?.['aria-label']==='Select recut A-2'),false);assert.equal(f.text(f.tree).includes('A-3'),false);f.button('Upload recut CNC PDF (1)').props.onClick();assert.deepEqual(uploaded.requestIds,['a']);assert.equal(uploaded.revision,4);assert.equal(uploaded.restoreEpoch,2);
 });
 
+function chooseOriginalBatch(f, project, order, count) {
+ const select = f.nodes().find(node => node.type === 'select' && node.props['aria-label'] === 'Select original batch');
+ assert.ok(select, 'original batch picker');
+ const text = f.text || f.words;
+ const option = f.nodes(select).find(node => node.type === 'option' &&
+  text(node).includes(project) && text(node).includes(order));
+ assert.ok(option, `batch option for ${project} / ${order}`);
+ assert.match(text(option), new RegExp('\\b' + count + '\\b'), 'option includes the number of eligible requests');
+ select.props.onChange({target: {value: option.props.value}});
+ f.settle();
+}
+
+test('an original batch can be adjusted, reselected or replaced, and uses the refreshed queue', () => {
+ const items = [request('a', 'A-1'), request('b', 'A-2'), request('c', 'C-1', {project:'Project C'})];
+ let upload;
+ const f = harness(api.Queue, {data:queue({items}), isAdmin:true, onRefresh(){}, onUpload:value => { upload = value; }});
+ const check = reference => f.nodes().find(node => node.props['aria-label'] === 'Select recut ' + reference);
+
+ chooseOriginalBatch(f, 'Project A', '25', 2);
+ check('A-1').props.onChange({target:{checked:false}});
+ f.settle();
+ f.button('Upload recut CNC PDF (1)').props.onClick();
+ assert.deepEqual(upload.requestIds, ['b']);
+ chooseOriginalBatch(f, 'Project A', '25', 2);
+ assert.equal(check('A-1').props.checked, true);
+ chooseOriginalBatch(f, 'Project C', '25', 1);
+ assert.equal(check('A-2').props.checked, false);
+ f.button('Upload recut CNC PDF (1)').props.onClick();
+ assert.deepEqual(upload.requestIds, ['c']);
+
+ chooseOriginalBatch(f, 'Project A', '25', 2);
+ f.props.data = queue({items:[items[0], {...items[1], status:'scheduled'}, items[2]], revision:5});
+ f.settle();
+ f.button('Upload recut CNC PDF (1)').props.onClick();
+ assert.deepEqual(upload.requestIds, ['a']);
+ assert.equal(upload.revision, 5);
+});
+
+test('whole-batch uploads respect the 500-request scheduling limit', () => {
+ const items = Array.from({length:501}, (_, i) => request('r' + i, 'P-' + i));
+ let upload;
+ const f = harness(api.Queue, {data:queue({items}), isAdmin:true, onRefresh(){}, onUpload:value => { upload = value; }});
+ chooseOriginalBatch(f, 'Project A', '25', 501);
+ const button = f.button('Upload recut CNC PDF (501)');
+ assert.ok(button.props.disabled, 'an oversized batch cannot be submitted or silently truncated to 500');
+ const last = f.nodes().find(node => node.props['aria-label'] === 'Select recut P-500');
+ last.props.onChange({target:{checked:false}});
+ f.settle();
+ const uploadButton = f.button('Upload recut CNC PDF (500)');
+ assert.ok(!uploadButton.props.disabled);
+ uploadButton.props.onClick();
+ assert.deepEqual(upload.requestIds, items.slice(0, 500).map(item => item.id));
+});
+
 test('desktop and mobile ship the same recut components',()=>{
  const other=path.join(root,'..',path.basename(root)==='mobile'?'desktop':'mobile','cnc-recuts.js');if(fs.existsSync(other))assert.equal(fs.readFileSync(path.join(root,'cnc-recuts.js'),'utf8'),fs.readFileSync(other,'utf8'));
 });
@@ -111,11 +165,41 @@ test('the separate Recuts page opens the queue directly for CNC operators and ad
   for(const label of ['Pending (','Completed (','Open all','Collapse all','Schedule panel'])assert.equal(f.nodes().some(node=>node.type==='button'&&f.words(node).trim().startsWith(label)),false,label+' belongs to the tracker');
   assert.equal(f.nodes().some(node=>node.props['aria-label']==='CNC tracker list controls'),false);
   assert.equal(f.nodes().some(node=>node.type==='button'&&f.words(node).trim()==='Upload recut CNC PDF'),isAdmin,'only administrators can schedule replacement sheets');
+  assert.equal(f.nodes().some(node=>node.type==='select'&&node.props['aria-label']==='Select original batch'),isAdmin);
   const search=f.nodes().find(node=>node.type==='input'&&node.props.placeholder==='Search recuts by panel, order or project');assert.ok(search,'dedicated queue search');search.props.onChange({target:{value:'Project B'}});f.settle();
   const cards=f.nodes().filter(node=>node.type==='article');assert.equal(cards.length,1);assert.match(f.words(cards[0]),/B-1/);assert.doesNotMatch(f.words(cards[0]),/A-1/);
   f.click('Back to CNC tracker');assert.equal(backs,1);assert.equal(f.calls.length,0,'navigation and search never mutate cutting records');
  }
  assert.equal(JSON.stringify(data),before);
+});
+
+test('the Recuts page uploads all eligible requests from one original batch across sheets and search results', async () => {
+ const data = queue({items:[
+  request('visible', 'VISIBLE-PART'),
+  request('hidden', 'OTHER-PART', {sheetNumber:'2', source:'qa', project:' project a '}),
+  request('other-project', 'P-1', {project:'Project B'}),
+  request('other-order', 'P-2', {orderNumber:'26'}),
+  request('scheduled', 'P-3', {status:'scheduled'}),
+  request('qa', 'P-4', {status:'awaiting_qa'}),
+  request('closed', 'P-5', {status:'closed'}),
+  request('review', 'NEEDS-REVIEW', {requiresPanelReview:true})
+ ]});
+ const f = trackerFixture(data, {isAdmin:true, recutOnly:true, onBackToTracker(){}});
+ await settleTracker(f);
+ assert.ok(f.nodes().some(node => node.type === 'article' && f.words(node).includes('NEEDS-REVIEW')));
+ const search = f.nodes().find(node => node.props.placeholder === 'Search recuts by panel, order or project');
+ search.props.onChange({target:{value:'VISIBLE-PART'}});
+ f.settle();
+ assert.equal(f.nodes().filter(node => node.type === 'article').length, 1);
+ chooseOriginalBatch(f, 'Project A', '25', 2);
+ f.click('Upload recut CNC PDF (2)');
+ const importer = f.nodes().find(node => node.type === 'stub-CncPdfImport');
+ assert.ok(importer);
+ const context = importer.props.recutContext;
+ assert.deepEqual(Array.from(context.requestIds).sort(), ['hidden', 'visible']);
+ assert.deepEqual(Array.from(context.items, item => item.id).sort(), ['hidden', 'visible']);
+ assert.equal(context.revision, data.revision);
+ assert.equal(context.restoreEpoch, data.restoreEpoch);
 });
 
 test('the separate Recuts page uses the existing replacement importer and returns to its queue on close',async()=>{
