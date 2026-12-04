@@ -23,6 +23,16 @@ async function setupUser(username,newPin) {
  const accepted=await request('/invite/accept',{token:link.body.token,action:'accept',newPin});assert.equal(accepted.status,200);
  return request('/login',{username,pin:newPin});
 }
+// Preserve coverage of historical manual replacement workflows. New failed
+// inspections route to CNC Recuts rather than entering these legacy paths.
+async function seedLegacyPanelFailure(id,results,notes){
+ const storage=await mf.unsafeGetDurableObjectStorage('test-worker','InventoryStore',{name:'test'}),rows=await storage.exec('SELECT value FROM documents WHERE key=? ORDER BY part','qa-checks'),records=rows.length?JSON.parse(rows.map(row=>row.value).join('')):[];
+ const attempt={id:crypto.randomUUID(),status:'recut',results,notes,photo:'data:image/png;base64,aGVsbG8=',checkedBy:'staff',checkedAt:'2026-11-01T00:00:00.000Z'},record={id,kind:'panel',status:'recut',latest:attempt,history:[attempt]};
+ assert.ok(!records.some(value=>value.id===id),'Legacy fixture must not overwrite an inspection');records.push(record);
+ const raw=JSON.stringify(records);await storage.exec('DELETE FROM documents WHERE key=?','qa-checks');
+ for(let index=0;index<raw.length;index+=100000)await storage.exec('INSERT INTO documents(key,part,value) VALUES(?,?,?)','qa-checks',index/100000,raw.slice(index,index+100000));
+ return record;
+}
 before(async()=>{
  mf=new Miniflare(convertV4MiniflareOptions({unsafeInspectDurableObjects:true,workers:[{name:'test-worker',modules:true,script:fs.readFileSync(built,'utf8'),compatibilityDate:'2026-08-21',compatibilityFlags:['nodejs_compat'],durableObjects:{INVENTORY:{className:'InventoryStore',useSQLite:true}},kvNamespaces:['LEGACY_KV'],r2Buckets:['CAD_PROJECT_FILES'],bindings:{SITE_ID:'test',CNC_PUBLIC_TOKEN:'synthetic-cnc-share',MIGRATION_READY:'true',EMAIL_ENABLED:'false',ALLOWED_ORIGINS:'http://localhost:8080,https://web.panelstockhq.com,https://app.panelstockhq.com,https://site.panelstockhq.com'}}]}));
  const kv=await mf.getKVNamespace('LEGACY_KV');
@@ -288,16 +298,15 @@ test('QA checks preserve CNC operator details, require failure evidence and prev
  assert.equal((await request('/qa/check',{id:adminMetal.id,kind:'metalwork',results:metalResults},admin)).status,403);
  const override=await request('/qa/check',{id:adminMetal.id,kind:'metalwork',results:metalResults,overrideReason:'Only qualified inspector available'},admin);assert.equal(override.status,200,JSON.stringify(override));assert.equal(override.body.item.latest.overrideReason,'Only qualified inspector available');
 });
-test('a completed CNC remake resolves and remains linked to its failed original panel',async()=>{
+test('a completed legacy CNC remake resolves and remains linked to its failed original panel',async()=>{
  const list=await request('/qa',undefined,staff),results=Object.fromEntries(list.body.checklists.panel.map(([key])=>[key,'pass']));
- const failed=await request('/qa/check',{id:'qa-original-remake',kind:'panel',results:{...results,finish:'fail'},notes:'Surface finish failed',photo:'data:image/png;base64,aGVsbG8='},staff);assert.equal(failed.status,200,JSON.stringify(failed));
- assert.equal(failed.body.item.status,'recut');
+ const failed=await seedLegacyPanelFailure('qa-original-remake',{...results,finish:'fail'},'Surface finish failed');assert.equal(failed.status,'recut');
  const remake=await request('/qa/check',{id:'qa-remake',kind:'panel',results,notes:'Replacement checked'},staff);assert.equal(remake.status,200,JSON.stringify(remake));assert.equal(remake.body.item.remakeOf,'qa-original-remake');assert.equal(remake.body.item.remakeOfReference,'R-1');
  const original=remake.body.items.find(item=>item.id==='qa-original-remake');assert.equal(original.status,'replaced');assert.equal(original.replacementId,'qa-remake');assert.equal(original.replacementReference,'R-1');assert.equal(original.replacementStatus,'approved');
 });
-test('an administrator can resolve a recut completed and scheduled separately',async()=>{
+test('an administrator can resolve a legacy recut completed and scheduled separately',async()=>{
  const list=await request('/qa',undefined,staff),results=Object.fromEntries(list.body.checklists.panel.map(([key])=>[key,'pass']));
- const failed=await request('/qa/check',{id:'qa-separate-recut',kind:'panel',results:{...results,finish:'fail'},notes:'Recut outside PanelStock schedule',photo:'data:image/png;base64,aGVsbG8='},staff);assert.equal(failed.status,200,JSON.stringify(failed));assert.equal(failed.body.item.status,'recut');
+ const failed=await seedLegacyPanelFailure('qa-separate-recut',{...results,finish:'fail'},'Recut outside PanelStock schedule');assert.equal(failed.status,'recut');
  assert.equal((await request('/qa/recut/resolve',{id:'qa-separate-recut',reason:'Recut completed and scheduled separately'},staff)).status,403);
  assert.equal((await request('/qa/recut/resolve',{id:'qa-separate-recut'},admin)).status,400);
  const resolved=await request('/qa/recut/resolve',{id:'qa-separate-recut',reason:'Recut completed and scheduled separately'},admin);assert.equal(resolved.status,200,JSON.stringify(resolved));assert.equal(resolved.body.item.status,'replaced');assert.equal(resolved.body.item.replacementStatus,'resolved-separately');assert.equal(resolved.body.item.resolvedSeparatelyBy,'admin');assert.equal(resolved.body.item.resolvedSeparatelyReason,'Recut completed and scheduled separately');assert.ok(resolved.body.item.resolvedSeparatelyAt);

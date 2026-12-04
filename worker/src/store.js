@@ -527,6 +527,7 @@ export class InventoryStore extends DurableObject {
       panel=cncPanels.find(value=>value.id===id&&value.status==='completed');
       check(panel,'Completed CNC panel not found',404);
       check(!isQaComponent(panel),'This component is checked with its full main panel. Open the main panel’s QA check.',409);
+      check(!panel.cncUnusable,'Failed panels require a new CNC recut. Manage the replacement in CNC Recuts.',409);
       check(panelQaApplies(panel,existing,settings.enabledFrom),'This panel was completed before QA checks went live',409);
       assertPanelQaResetToken(existing,body);
       recutAssemblyReinspection=mainAssemblyCoverage(panel,existing,mainQaAssembly(panel,cncPanels,records)).recutAcceptanceRequired===true;

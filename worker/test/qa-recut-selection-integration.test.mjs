@@ -14,6 +14,12 @@ async function read(key){const rows=await storage.exec('SELECT value FROM docume
 const panel=(id,status='completed',extra={})=>({id,jobReference:'Remade project',orderNumber:'R1',sheetNumber:id,panelNumber:id,status,completedAt:status==='completed'?'2099-01-02T00:00:00Z':null,completedBy:'fabricator',...extra});
 const failure=id=>({id,kind:'panel',status:'recut',latest:{id:'failure-'+id,status:'recut',checkedBy:'inspector',checkedAt:'2099-01-01T00:00:00Z',results:{finish:'fail'},notes:'Damaged face',photo},history:[]});
 const approval=id=>({id,kind:'panel',status:'approved',latest:{id:'approval-'+id,status:'approved',checkedBy:'inspector',checkedAt:'2099-01-03T00:00:00Z',results:{finish:'pass'},photo},history:[]});
+// These tests cover existing manual replacement chains; newly saved failures
+// now enter CNC Recuts instead of the historical candidate-selection path.
+async function seedLegacySelectedFailure(id,notes){
+ const records=await read('qa-checks'),existing=records.find(value=>value.id===id);assert.ok(existing);assert.equal(existing.status,'awaiting');
+ const legacy=failure(id),attempt={...legacy.latest,notes};await save('qa-checks',records.map(value=>value.id===id?{...existing,...legacy,latest:attempt,history:[...(existing.history||[]),attempt]}:value));
+}
 async function reset(panels=[panel('A'),panel('B','pending'),panel('C')],records=[failure('A')],extra={}){
  for(const [key,value]of Object.entries({'app:cncPanels':panels,'qa-checks':records,'panel-dispatch-loads':[],'qa-dispatches':[],orders:[],...extra}))await save(key,value);
  await storage.exec("DELETE FROM documents WHERE key LIKE 'qa-recut-selection:%'");
@@ -54,9 +60,9 @@ test('pending selection retains failure evidence, is retry-safe and blocks QA an
  const loads=(await request('/dispatch/panels')).body.loads;assert.equal(loads[0].items.find(value=>value.id==='A').replaced,true);
 });
 
-test('selected replacement can fail and be remade again; terminal approval resolves the whole chain only in a load containing it',async()=>{
+test('a legacy selected replacement can fail and be remade again; terminal approval resolves the whole chain only in a load containing it',async()=>{
  await reset([panel('A'),panel('B'),panel('C')],[failure('A')]);assert.equal((await select('A','B')).result.status,200);
- const failed=await request('/qa/check',{id:'B',kind:'panel',results:Object.fromEntries(checks.panel.map(([key],index)=>[key,index?'pass':'fail'])),notes:'Replacement also damaged',photo},team);assert.equal(failed.status,200);
+ await seedLegacySelectedFailure('B','Replacement also damaged');
  assert.equal((await select('B','C')).result.status,200);
  assert.equal((await request('/qa/queue')).body.items.find(value=>value.id==='A').qaResolved,false);
  const passed=await request('/qa/check',{id:'C',kind:'panel',results:Object.fromEntries(checks.panel.map(([key])=>[key,'pass'])),photo},team);assert.equal(passed.status,200);
@@ -90,10 +96,10 @@ test('a deleted pending selection can be replaced without losing the old selecti
 });
 
 
-test('selecting an already-approved terminal replacement updates all failed ancestors and partial dispatch includes them',async()=>{
+test('selecting an already-approved terminal replacement updates all legacy failed ancestors and partial dispatch includes them',async()=>{
  await reset([panel('A'),panel('B'),panel('C'),panel('D')],[failure('A'),approval('C'),approval('D')]);
  assert.equal((await select('A','B')).result.status,200);
- const failed=await request('/qa/check',{id:'B',kind:'panel',results:Object.fromEntries(checks.panel.map(([key],index)=>[key,index?'pass':'fail'])),notes:'Second failure',photo},team);assert.equal(failed.status,200);
+ await seedLegacySelectedFailure('B','Second failure');
  const linked=(await select('B','C')).result;assert.equal(linked.status,200);
  for(const id of ['A','B'])assert.equal(linked.body.items.find(value=>value.id===id).status,'replaced');
  const load=(await request('/dispatch/panels')).body.loads[0];assert.equal(load.ready,true);

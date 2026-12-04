@@ -30,7 +30,12 @@ before(async()=>{
  team=await login('qa-team','654321');viewer=await login('no-qa','456789');checks=(await request('/qa',undefined,team)).body.checklists;
  const results=Object.fromEntries(checks.panel.map(([key])=>[key,'pass']));
  const approved=await request('/qa/check',{id:'append-approved',kind:'panel',results,photo:png,overrideReason:'Synthetic inspection by the qualified administrator'},admin);assert.equal(approved.status,200);saved=approved.body.item;
- const failResults={...results,[checks.panel[0][0]]:'fail'},failure=await request('/qa/check',{id:'append-failed',kind:'panel',results:failResults,notes:'Face needs a new CNC recut',photo:png},admin);assert.equal(failure.status,200);failed=failure.body.item;
+ // This gallery regression intentionally starts with a pre-bridge failure: its
+ // later independently scheduled remake uses the retained legacy link workflow.
+ const failResults={...results,[checks.panel[0][0]]:'fail'},attempt={id:crypto.randomUUID(),status:'recut',checkedBy:'admin',checkedAt:'2099-01-01T01:00:00Z',results:failResults,notes:'Face needs a new CNC recut',photo:png},storage=await mf.unsafeGetDurableObjectStorage('qa-photo-append-test','InventoryStore',{name:'photo-test'}),rows=await storage.exec('SELECT value FROM documents WHERE key=? ORDER BY part','qa-checks'),records=rows.length?JSON.parse(rows.map(row=>row.value).join('')):[];
+ records.push({id:'append-failed',kind:'panel',status:'recut',latest:attempt,history:[attempt]});
+ await storage.exec('DELETE FROM documents WHERE key=?','qa-checks');await storage.exec('INSERT INTO documents(key,part,value) VALUES(?,0,?)','qa-checks',JSON.stringify(records));
+ failed=(await request('/qa',undefined,team)).body.items.find(item=>item.id==='append-failed');
  const remake=await request('/qa/check',{id:'append-remake',kind:'panel',results,photo:png,overrideReason:'Synthetic replacement inspected by administrator'},admin);assert.equal(remake.status,200);replacement=remake.body.item;
  const load=(await request('/dispatch/panels',undefined,admin)).body.loads.find(load=>load.panelIds.includes(saved.id));assert.ok(load.readyForSite);
  assert.equal((await request('/dispatch/panels',{id:load.id,action:'dispatch',destinationType:'site',destination:'Photo test site',transport:'Truck',driver:'Driver'},admin)).status,200);
