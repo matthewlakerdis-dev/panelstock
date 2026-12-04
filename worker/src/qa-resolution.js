@@ -55,7 +55,10 @@ export function panelQaResolution(panel,record,panelsById,recordsById,loadPanelI
       qaBlocker:qaResolved?'':!replacement?'Unusable CNC part requires a recut':!included?'Replacement outside this load':replacement.status!=='completed'?'Replacement awaiting CNC':resolution?.qaBlocker||'Replacement needs QA'};
   }
   const relation=qaAssemblyRelation(panel,panelsById);
-  if(!relation)return mainResolution(panel,record,panelsById,recordsById,loadPanelIds,shipped);
+  if(!relation){
+    const result=mainResolution(panel,record,panelsById,recordsById,loadPanelIds,shipped);
+    return result.qaResolved&&result.terminalReplacementId?{...result,qaStatus:'replaced'}:result;
+  }
   const issues=[];let qaResolved=false,qaBlocker='';
   if(relation.linkState!=='linked'){qaBlocker=relation.linkState==='ambiguous'?'Choose the main panel for this component':'Main panel not found for this component';issues.push(qaBlocker);}
   else{

@@ -3,7 +3,7 @@ import {requireCondition as check} from './security.js';
 import {normalizeCncInput,cncDuplicateKey} from './cnc-input.js';
 import {validateRecord} from './inventory.js';
 import {recutOffcutPlan} from './cnc-recut-offcuts.js';
-import {attestQaAssemblyPanels,qaAssemblyRelation,qaPanelsById,capReference,ASSEMBLY_LINK_PREFIX,ASSEMBLY_LINK_RECEIPT} from './qa-assemblies.js';
+import {attestQaAssemblyPanels,qaAssemblyRelation,qaPanelsById,capReference,isQaComponent,ASSEMBLY_LINK_PREFIX,ASSEMBLY_LINK_RECEIPT} from './qa-assemblies.js';
 import {panelQaResolution} from './qa-resolution.js';
 import {resolveCncReplacement} from './cnc-recut-state.js';
 
@@ -43,7 +43,7 @@ function requestProgress(request,state){
 function view(state){
  return {ok:true,revision:state.revision,restoreEpoch:state.restoreEpoch,panels:state.panels,items:state.requests.map(request=>({...request,...requestProgress(request,state),hasPhoto:!!request.photoId})).sort((a,b)=>String(b.updatedAt||b.createdAt).localeCompare(String(a.updatedAt||a.createdAt)))};
 }
-export function cncRecutQueue(store,actor){requireCnc(store,actor);return view(readState(store));}
+export function cncRecutQueue(store,actor){requireCnc(store,actor);reconcileQaFailuresToCnc(store);return view(readState(store));}
 export function cncRecutPhoto(store,id,actor){requireCnc(store,actor);check(validMutation(id),'Choose a saved recut photo');const saved=store.read(PHOTO+id,null);check(saved,'Recut photo not found',404);return {ok:true,photo:saved.photo};}
 function photoValue(value){
  if(value===undefined||value===null||value==='')return null;
@@ -106,6 +106,76 @@ function legacyChildren(panel,now,actor){
 function makeRequest(panel,previous,reason,now,actor,photoId,stock){
  const id=previous?.id||crypto.randomUUID(),attempt={panelId:panel.id,at:now,by:actor.username,reason,...(photoId?{photoId}:{})};
  return {...(previous||{}),id,originalPanelId:previous?.originalPanelId||panel.id,currentPanelId:panel.id,replacementId:null,reference:panel.panelNumber,copyNumber:panel.copyNumber||1,project:panel.jobReference||'',orderNumber:panel.orderNumber,sheetNumber:panel.sheetNumber,material:stock?.material||previous?.material||'',color:stock?.color||previous?.color||'',thickness:stock?.thickness??previous?.thickness??null,reason,createdAt:previous?.createdAt||now,createdBy:previous?.createdBy||actor.username,updatedAt:now,reportedBy:actor.username,...(photoId?{photoId}:{}),attempts:[...(previous?.attempts||[]),attempt]};
+}
+// The QA caller owns the transaction and has already authorised the inspection.
+// This path records the failed physical part without cutting or consuming stock.
+const QA_RECEIPT='cnc-recut-qa:';
+const failedQa=record=>record?.kind==='panel'&&record.status==='recut'&&record.latest?.id&&(record.latest.status==='recut'||Object.values(record.latest.results||{}).includes('fail'));
+const physicalIdentity=panel=>hash(Object.fromEntries(['id','jobReference','orderNumber','panelNumber','copyNumber','status','completedAt','completedBy','stockItemType','stockItemId','stockVariantId','stockSku','sheetWidth','sheetHeight','panelWidth','panelHeight','totalPanelArea','panelAreaScope','fabricationArea','cncStockConsumed','cncRecutRequestId','cncRecutOf','cncReplacementId','cncUnusable'].map(key=>[key,panel?.[key]??null])));
+export function isQaCncRecut(panel,record){
+ if(!panel||!record||record.kind!=='panel'||record.id!==panel.id||!record.latest?.id)return false;
+ const marker=panel.cncUnusable;
+ return (marker?.source==='qa'&&marker.qaRecordId===record.id&&marker.qaAttemptId===record.latest.id)||(record.cncRecutRequestId&&record.cncRecutAttemptId===record.latest.id);
+}
+export function qaCncRecutFields(panel,record,resolution={}){
+ if(!isQaCncRecut(panel,record))return {};
+ const resolved=resolution.qaResolved===true;
+ return {status:resolved?'replaced':'recut',qaStandaloneRequired:true,qaExempt:false,cncRecutQueued:!resolved,cncRecutRequestId:record.cncRecutRequestId||panel.cncUnusable?.requestId,cncRecutSource:'qa',cncRecutAttemptId:record.latest.id};
+}
+export function routeQaFailureToCnc(store,record,actor,{expectedPanel}={}){
+ const records=store.read('qa-checks',[]),saved=records.filter(value=>value.kind==='panel'&&value.id===record.id);
+ check(saved.length===1&&failedQa(saved[0])&&saved[0].latest.id===record.latest.id,'The failed QA inspection changed. Refresh and try again.',409);
+ const state=readState(store),panel=uniquePanel(state.panels,record.id),attempt=record.latest;
+ check(completed(panel)&&!isAggregate(panel)&&!isQaComponent(panel),'This failed QA panel needs its physical CNC record reviewed.',409);
+ if(expectedPanel)check(physicalIdentity(panel)===physicalIdentity(expectedPanel),'The physical CNC cut changed while QA evidence was saved. Refresh and inspect again.',409);
+ const receiptKey=QA_RECEIPT+attempt.id,priorReceipt=store.read(receiptKey,null);
+ if(priorReceipt){check(priorReceipt.panelId===panel.id&&priorReceipt.restoreEpoch===state.restoreEpoch&&state.requests.filter(request=>request.id===priorReceipt.requestId).length===1,'The QA recut link changed. Review the CNC queue.',409);return {requestIds:[priorReceipt.requestId],changed:false,revision:state.revision};}
+ const linked=state.requests.filter(request=>request.currentPanelId===panel.id||request.replacementId===panel.id),previous=panel.cncRecutRequestId?state.requests.filter(request=>request.id===panel.cncRecutRequestId):[];
+ check(linked.length<=1&&previous.length<=1,'More than one CNC recut request matches this physical panel. Review the queue.',409);
+ if(isUnusable(panel)){
+  const request=state.requests.find(value=>value.id===panel.cncUnusable.requestId);
+  check(request&&request.currentPanelId===panel.id&&linked.length===1,'The failed cut has a conflicting CNC recut link. Review the queue.',409);
+  return {requestIds:[request.id],changed:false,revision:state.revision};
+ }
+ check(!panel.cncRecutRequestId||previous.length===1&&previous[0].replacementId===panel.id&&state.panels.some(source=>source.id===panel.cncRecutOf&&source.cncReplacementId===panel.id&&source.cncUnusable?.requestId===previous[0].id&&sameOrder(source,panel)&&normal(source.panelNumber)===normal(panel.panelNumber)&&Number(source.copyNumber||1)===Number(panel.copyNumber||1)),'This QA replacement no longer matches its CNC recut request. Refresh the queue.',409);
+ check(!linked.length||previous[0]===linked[0],'This physical panel already belongs to a different CNC recut request.',409);
+ const now=new Date().toISOString(),reason=('Failed QA: '+clean(attempt.notes||'Inspection failed')).slice(0,1000),by={username:attempt.checkedBy||actor.username},transactions=store.read('app:transactions',[]),sheetRows=activeRows(state.panels).filter(value=>sheetKey(value)===sheetKey(panel)),historic=savedConsumption(sheetRows,transactions),stock=findStock(store,panel),matching=stock.list.filter(item=>item.id===(panel.stockItemId||panel.stockVariantId)&&item.sku===panel.stockSku),metadata=stockSnapshot({...{id:panel.stockItemId||panel.stockVariantId,sku:panel.stockSku,material:panel.material||panel.stockMaterial,color:panel.color||panel.colour||panel.stockColor,thickness:panel.thickness||panel.stockThickness,width:panel.sheetWidth,height:panel.sheetHeight},...(matching.length===1?matching[0]:{}),...Object.fromEntries(Object.entries(historic?.stock||{}).filter(([,value])=>value!==undefined&&value!==null&&value!==''))},stock.type,panel),request=makeRequest(panel,previous[0],reason,now,by,null,metadata);
+ // A new QA failure has its own evidence. Older CNC damage photos remain in the
+ // attempt history, never presented as the photograph of this inspection.
+ delete request.photoId;
+ Object.assign(request,{source:'qa',qaRecordId:record.id,qaAttemptId:attempt.id,qaSourceHistory:[...(previous[0]?.qaSourceHistory||[]),{qaRecordId:record.id,qaAttemptId:attempt.id,panelId:panel.id,at:now,by:by.username}]});
+ request.attempts[request.attempts.length-1]={...request.attempts.at(-1),source:'qa',qaRecordId:record.id,qaAttemptId:attempt.id};
+ const review=[];
+ if(parts(panel).length!==1)review.push('The legacy CNC record contains multiple panel IDs. Review the physical part before nesting.');
+ if(!clean(metadata.material)||!clean(metadata.color)||!(Number(metadata.thickness)>0))review.push('Review the original material, finish and thickness before nesting.');
+ const needsIdentityReview=review.length>0;
+ try{assertNotShipped(store,[panel]);}catch(error){if(error.status!==409)throw error;review.push(error.message);}
+ delete request.nestingBlockedReason;delete request.requiresPanelReview;
+ if(review.length)request.nestingBlockedReason=review.join(' ');
+ if(needsIdentityReview)request.requiresPanelReview=true;
+ const documents=[];
+ for(const cap of state.panels){const relation=qaAssemblyRelation(cap,state.panels);if(relation?.mainPanelId===panel.id)documents.push(...linkDocument(cap,panel,'qa:'+attempt.id,by,now,relation.side));}
+ const panels=state.panels.map(value=>value.id===panel.id&&parts(panel).length===1?{...value,cncUnusable:{requestId:request.id,at:now,by:by.username,reason,source:'qa',qaRecordId:record.id,qaAttemptId:attempt.id,cutAt:panel.completedAt||null}}:value),requests=previous[0]?state.requests.map(value=>value.id===request.id?request:value):[...state.requests,request],revision=state.revision+1;
+ protectedWrite(store,()=>{
+  store.write('app:cncPanels',panels);store.write(REQUESTS,requests);
+  for(const document of documents)store.write(document.key,document.value);
+  store.write('qa-checks',records.map(value=>value.kind==='panel'&&value.id===record.id?{...value,cncRecutRequestId:request.id,cncRecutAttemptId:attempt.id}:value));
+  store.write('app:transactions',[{id:crypto.randomUUID(),type:'cnc',source:'qa-recut',timestamp:now,serverTimestamp:now,user:by.username,qty:'',panelRecordIds:[panel.id],recutRequestIds:[request.id],qaRecordId:record.id,qaAttemptId:attempt.id,reason,orderNumber:panel.orderNumber,sheetNumber:panel.sheetNumber,desc:'QA recut requested for '+panel.panelNumber},...transactions]);
+  store.write(receiptKey,{panelId:panel.id,requestId:request.id,qaAttemptId:attempt.id,restoreEpoch:state.restoreEpoch,at:now,by:by.username});
+  store.syncPanelLoads?.();store.write('revision',revision);
+  store.audit(by.username,'qa-cnc-recut-requested',{panelId:panel.id,qaAttemptId:attempt.id,requestId:request.id,revision,...(review.length?{review:review.join(' ')}:{})});
+ });
+ return {requestIds:[request.id],changed:true,revision};
+}
+function reconcileQaFailuresToCnc(store){
+ const candidates=store.read('qa-checks',[]).filter(record=>failedQa(record)&&!record.replacementId&&!record.remakeOf&&!record.resolvedSeparatelyAt&&!record.qaReset?.pending&&!record.qaExemption?.active&&!record.cncRecutRequestId);
+ for(const record of candidates){
+  const panel=store.read('app:cncPanels',[]).find(value=>value.id===record.id);
+  if(!panel||!completed(panel)||isAggregate(panel)||isUnusable(panel)||isQaComponent(panel))continue;
+  const checkedAt=Date.parse(record.latest.checkedAt),cutAt=Date.parse(panel.completedAt);
+  if(!Number.isFinite(checkedAt)||!Number.isFinite(cutAt)||checkedAt<cutAt)continue;
+  try{let result;store.ctx.storage.transactionSync(()=>{result=routeQaFailureToCnc(store,record,{username:record.latest.checkedBy||'system'});});if(result?.changed)store.broadcastRevision?.(result.revision);}catch(error){if(error.status!==409)throw error;}
+ }
 }
 function commit(store,state,body,actor,operation,saved,changes){
  const revision=state.revision+1;
@@ -211,7 +281,7 @@ export function scheduleCncRecuts(store,body,actor){
  check(Array.isArray(body.requestIds)&&body.requestIds.length>0&&body.requestIds.length<=500&&body.requestIds.every(validId)&&new Set(body.requestIds).size===body.requestIds.length,'Choose the recut requests to schedule');
  const inputs=body.panels??body.rows;check(Array.isArray(inputs)&&inputs.length>0&&inputs.length<=500,'Review between 1 and 500 replacement panels');
  const selected=new Set(body.requestIds),ids=new Set(state.panels.map(panel=>panel.id)),mapped=new Set(),runId=crypto.randomUUID(),now=new Date().toISOString(),created=[],sheetNames=new Map(),requests=state.requests.map(request=>({...request})),stocks={variant:store.read('app:variants',[]),offcut:store.read('app:offcuts',[])};
- for(const id of selected){const matches=requests.filter(request=>request.id===id);check(matches.length===1,'This recut request changed. Refresh the queue.',409);check(requestProgress(matches[0],state).status==='awaiting_nesting','A replacement is already scheduled for this request. Refresh the queue.',409);}
+ for(const id of selected){const matches=requests.filter(request=>request.id===id);check(matches.length===1,'This recut request changed. Refresh the queue.',409);check(!matches[0].requiresPanelReview,matches[0].nestingBlockedReason||'Review this QA recut before nesting.',409);check(requestProgress(matches[0],state).status==='awaiting_nesting','A replacement is already scheduled for this request. Refresh the queue.',409);}
  for(const input of inputs){
   check(plain(input)&&validId(input.id)&&!ids.has(input.id),'A replacement needs a new physical panel identity');ids.add(input.id);
   const requestId=input.cncRecutRequestId||input.recutRequestId;check(validId(requestId)&&selected.has(requestId)&&!mapped.has(requestId),'Match each replacement to one selected recut request');mapped.add(requestId);

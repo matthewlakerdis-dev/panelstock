@@ -87,11 +87,12 @@ test('approving an exact CNC replacement does not resolve a different failed QA 
  await reset([panel('cnc-damaged',{panelNumber:'BS-47',copyNumber:2}),panel('qa-failed',{panelNumber:'BS-47',copyNumber:1,sheetNumber:'earlier-sheet',status:'completed',completedAt:at,completedBy:'cutter'})]);
  const attempt={id:'different-copy-failure',status:'recut',checkedAt:at,checkedBy:'inspector',results:Object.fromEntries(checks.panel.map(([key],index)=>[key,index?'pass':'fail'])),notes:'A different physical copy needs its own replacement',photo},unrelated={id:'qa-failed',kind:'panel',status:'recut',latest:attempt,history:[attempt]};
  await write('qa-checks',[unrelated]);
- const request=(await report([{panelId:'cnc-damaged',partIndex:0}])).result.items[0];assert.equal(request.copyNumber,2);
+ const request=(await report([{panelId:'cnc-damaged',partIndex:0}])).result.items.find(item=>item.originalPanelId==='cnc-damaged');assert.ok(request);assert.equal(request.copyNumber,2);
  await schedule(request,'new-copy-two');await completeReplacement('new-copy-two');
  const approved=await passQa('new-copy-two');assert.equal(approved.status,200,JSON.stringify(approved.body));
- const records=await read('qa-checks');assert.deepEqual(records.find(record=>record.id==='qa-failed'),unrelated);assert.equal(records.find(record=>record.id==='new-copy-two').remakeOf,undefined);
- assert.equal((await read('app:cncPanels')).find(value=>value.id==='new-copy-two').copyNumber,2);assert.equal((await queue()).items[0].status,'closed');
+ const records=await read('qa-checks'),{cncRecutRequestId,cncRecutAttemptId,...preservedFailure}=records.find(record=>record.id==='qa-failed');assert.deepEqual(preservedFailure,unrelated);assert.equal(cncRecutAttemptId,attempt.id);assert.equal(records.find(record=>record.id==='new-copy-two').remakeOf,undefined);
+ const requests=(await queue()).items,otherCopy=requests.find(item=>item.id===cncRecutRequestId);assert.ok(otherCopy);assert.notEqual(otherCopy.id,request.id);assert.equal(otherCopy.originalPanelId,'qa-failed');assert.equal(otherCopy.copyNumber,1);assert.equal(otherCopy.status,'awaiting_nesting');
+ assert.equal((await read('app:cncPanels')).find(value=>value.id==='new-copy-two').copyNumber,2);assert.equal(requests.find(item=>item.id===request.id).status,'closed');
 });
 
 test('an old cached status-only client cannot complete a new recut without its stock movement or forward it to QA',async()=>{

@@ -6,6 +6,7 @@ import {qaQueueItem} from './qa-queue.js';
 import {panelQaApplies} from './qa-panel-reset.js';
 import {readyOrderIds,notifyReadyOrders} from './order-notifications.js';
 import {isCncUsable} from './cnc-recut-state.js';
+import {isQaCncRecut} from './cnc-recuts.js';
 
 const receiptPrefix='qa-recut-selection:';
 const validId=value=>typeof value==='string'&&value.length>0&&value.length<=100&&value===value.trim();
@@ -19,6 +20,7 @@ function stateFor(store,id,actor){
  const matchingPanels=panels.filter(panel=>panel.id===id),matchingRecords=records.filter(record=>record.id===id);
  check(matchingPanels.length===1&&matchingRecords.length===1,'This panel has conflicting or missing saved identities. Refresh QA.',409);
  const panel=matchingPanels[0],record=matchingRecords[0];
+ check(!isQaCncRecut(panel,record),'This failed panel is managed in CNC Recuts. Schedule and complete its CNC replacement there.',409);
  check(isCncUsable(panel),'This CNC part is unusable. Schedule its replacement from CNC Tracker.',409);
  check(panel.status==='completed'&&record.kind==='panel'&&['recut','rework','replaced'].includes(record.status)&&failed(record),'Active panel recut not found',404);
  check(!isQaComponent(panel),'This component is checked with its full main panel. Review the main panel’s QA instead.',409);
@@ -75,6 +77,7 @@ export function selectQaRecutReplacement(store,body,actor){
  const reason=body.reason.trim(),fingerprint=hash({id:body.id,replacementId:body.replacementId,reason}),key=receiptPrefix+body.selectionToken;
  let idempotent=false;
  store.ctx.storage.transactionSync(()=>{
+  check(!isQaCncRecut(store.read('app:cncPanels',[]).find(panel=>panel.id===body.id),store.read('qa-checks',[]).find(record=>record.kind==='panel'&&record.id===body.id)),'This failed panel is managed in CNC Recuts. Schedule and complete its CNC replacement there.',409);
   const receipt=store.read(key,null);
   if(receipt){check(receipt.by===actor.username&&receipt.fingerprint===fingerprint,'This selection was already used with different details. Refresh QA.',409);idempotent=true;return;}
   const state=stateFor(store,body.id,actor),panel=state.panels.find(value=>value.id===body.replacementId),candidate=panel&&candidateFor(state,panel);

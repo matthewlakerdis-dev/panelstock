@@ -1,3 +1,4 @@
+import {qaCncRecutFields,isQaCncRecut} from '../src/cnc-recuts.js';
 import {qaPanelsById,isQaComponent} from '../src/qa-assemblies.js';
 import {readPanelAreaWithSticker} from '../src/qa-panel-area.js';
 import {panelAreaFields,preparePanelArea,commitPanelArea} from '../src/qa-panel-area.js';
@@ -17,7 +18,7 @@ import {readyOrderIds,notifyReadyOrders} from '../src/order-notifications.js';
 const source=fs.readFileSync(new URL('../src/store.js',import.meta.url),'utf8');
 const method=(name,next)=>source.slice(source.indexOf(`  ${name}(`),source.indexOf(`  ${next}(`));
 const methods=[method('qaPanelItem','qaItemsFor'),method('qaItemsFor','qaOrderReport'),method('qaOrderReport','createQaMetalwork'),method('resolveQaRecut','panelCoatingStock'),method('requireTask','requireMutationTasks')].join(',');
-const createMethods=new Function('qaPanelsById','isQaComponent','readPanelAreaWithSticker','panelQaApplies','panelAreaFields','preparePanelArea','commitPanelArea','readPanelAreas','cleanText','check','ok','migrateQaRecords','panelQaResolution','sameQaOrder','sameQaReference','readyOrderIds','notifyReadyOrders','panelQaExemptionFields','qaExemptionShippedIds','gateQaOrderMetadata',`return ({${methods}})`);
+const createMethods=new Function('qaPanelsById','isQaComponent','readPanelAreaWithSticker','panelQaApplies','panelAreaFields','preparePanelArea','commitPanelArea','readPanelAreas','cleanText','check','ok','migrateQaRecords','panelQaResolution','sameQaOrder','sameQaReference','readyOrderIds','notifyReadyOrders','panelQaExemptionFields','qaExemptionShippedIds','gateQaOrderMetadata','qaCncRecutFields','isQaCncRecut',`return ({${methods}})`);
 const cleanText=(value,max=200)=>String(value||'').trim().slice(0,max),admin={username:'manager',isAdmin:true};
 const order={id:'order-qa-resolution',project:'141 Queen Street Mall',orderNumber:'TEST PANELS',orderType:'Panels',requestedBy:'requester'};
 const panel=(id,extra={})=>({id,jobReference:order.project,orderNumber:order.orderNumber,sheetNumber:'1',panelNumber:'Z4W9-16',status:'completed',completedAt:'2026-10-25T00:00:00Z',completedBy:'operator',...extra});
@@ -26,7 +27,7 @@ const original=(extra={})=>({id:'original',kind:'panel',status:'replaced',replac
 const approved=(id='replacement',extra={})=>({id,kind:'panel',status:'approved',latest:{id:'approval',status:'approved',checkedBy:'replacement-reviewer',checkedAt:'2026-10-27T01:00:00Z',results:{finish:'pass'}},history:[{id:'approval',status:'approved',checkedBy:'replacement-reviewer',checkedAt:'2026-10-27T01:00:00Z',results:{finish:'pass'}}],...extra});
 function harness(panels=[panel('original'),panel('replacement',{completedAt:'2026-10-27T00:00:00Z'})],records=[original(),approved()]){
   const data={'app:cncPanels':structuredClone(panels),'qa-checks':structuredClone(records),orders:[structuredClone(order)]},events=[],notifications=[];
-  const store=createMethods(qaPanelsById,isQaComponent,readPanelAreaWithSticker,panelQaApplies,panelAreaFields,preparePanelArea,commitPanelArea,()=>({}),cleanText,check,(body,status=200)=>({body,status}),migrateQaRecords,panelQaResolution,sameQaOrder,sameQaReference,readyOrderIds,notifyReadyOrders,panelQaExemptionFields,qaExemptionShippedIds,gateQaOrderMetadata);
+  const store=createMethods(qaPanelsById,isQaComponent,readPanelAreaWithSticker,panelQaApplies,panelAreaFields,preparePanelArea,commitPanelArea,()=>({}),cleanText,check,(body,status=200)=>({body,status}),migrateQaRecords,panelQaResolution,sameQaOrder,sameQaReference,readyOrderIds,notifyReadyOrders,panelQaExemptionFields,qaExemptionShippedIds,gateQaOrderMetadata,qaCncRecutFields,isQaCncRecut);
   return Object.assign(store,{data,events,notifications,read:(key,fallback)=>structuredClone(data[key]??fallback),write:(key,value)=>{data[key]=structuredClone(value);},qaSettings:()=>({enabledFrom:'2026-10-01T00:00:00Z',panelChecks:[['finish','Finish']]}),qaChecklists:()=>({panel:[['finish','Finish']]}),panelCoatingStock:()=>[],audit:(by,action,details)=>events.push({by,action,details}),notify:(users,payload)=>notifications.push({users,payload}),ctx:{storage:{transactionSync:callback=>callback()}}});
 }
 const dispatch={action:'dispatch',destinationType:'site',destination:'Address',transport:'Truck',driver:'Driver'};
@@ -147,4 +148,16 @@ test('invalid replacement choices reject atomically without changing records or 
     assert.deepEqual(store.data,before);
     assert.deepEqual(store.events,[]);
   });
+});
+
+
+test('a legacy original is replaced only after final assembly holds clear',()=>{
+  const source=panel('original',{panelNumber:'ORIGINAL'}),replacement=panel('replacement',{panelNumber:'REPLACEMENT'}),cap=panel('cap',{panelNumber:'ORIGINAL EP-L',status:'pending',completedAt:null,cncRecutRequestId:'pending-cap-recut'});
+  const record=original({status:'recut',replacementId:'replacement'}),records=[record,approved()],rows=[source,replacement],byQa=new Map(records.map(row=>[row.id,row]));
+  const resolved=panelQaResolution(source,record,qaPanelsById(rows),byQa);
+  assert.equal(resolved.qaResolved,true);assert.equal(resolved.qaStatus,'replaced');
+  const heldRows=[...rows,cap],held=panelQaResolution(source,record,qaPanelsById(heldRows),byQa);
+  assert.equal(held.qaResolved,false);assert.notEqual(held.qaStatus,'replaced');assert.equal(held.cncRecutHold,true);
+  const view=panelLoadView({id:'load',panelIds:heldRows.map(row=>row.id),status:'waiting',legs:[]},heldRows,records);
+  assert.equal(view.items.find(row=>row.id===source.id).replaced,false);assert.equal(view.qaComplete,false);assert.deepEqual(record.latest,failed);
 });
