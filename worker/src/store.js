@@ -1155,6 +1155,17 @@ export class InventoryStore extends DurableObject {
       if(scheduleTimePath&&method==='POST')return ok(resizeScheduleEntry(this,scheduleTimePath[1],body,actor));
       const schedulePath=path.match(/^\/schedule\/([a-zA-Z0-9-]{16,100})$/);
       if(schedulePath && method==='POST' && Object.hasOwn(body,'moveChange'))return moveScheduleEntry(this,schedulePath[1],body.moveChange||{},actor);
+      if(schedulePath && method==='POST' && Object.hasOwn(body,'adminCommentsChange')) {
+        check(actor.isAdmin===true,'Only an admin can change admin comments',403);
+        const entries=this.read('schedule',[]),index=entries.findIndex(entry=>entry.id===schedulePath[1]);check(index>=0,'Schedule entry not found',404);
+        const previous=entries[index],change=body.adminCommentsChange||{};
+        check(typeof change.expectedUpdatedAt==='string'&&change.expectedUpdatedAt===(previous.updatedAt||previous.createdAt||''),'This booking changed. Reopen it before saving admin comments',409);
+        check(typeof change.adminComments==='string','Admin comments must be text');
+        const adminComments=scheduleAdminComments(change,previous,actor),now=new Date(Math.max(Date.now(),Date.parse(previous.updatedAt||previous.createdAt||'')+1||0)).toISOString();
+        const entry={...previous,adminComments,updatedAt:now,updatedBy:actor.username};entries[index]=entry;
+        this.ctx.storage.transactionSync(()=>{this.write('schedule',entries);this.audit(actor.username,'schedule-admin-comments-updated',{scheduleId:entry.id});});
+        return ok({ok:true,entry,entries:this.scheduleEntriesFor(actor)});
+      }
       if(schedulePath && method==='POST' && Object.hasOwn(body,'timeChange'))return ok(resizeScheduleEntry(this,schedulePath[1],body.timeChange||{},actor));
       if(schedulePath && method==='POST') {const existing=this.scheduleEntries().find(entry=>entry.id===schedulePath[1]);check(existing,'Schedule entry not found',404);this.requireTask(actor,scheduleEntryTask(existing));const nextType=String((body.entry||body).scheduleType||existing.scheduleType||'general');if(!existing.productionPlanStage)this.requireTask(actor,nextType==='cnc'?'schedule.cnc.manage':'schedule.manage');return this.updateScheduleEntry(schedulePath[1],body,actor);}
       if(schedulePath && method==='DELETE') {const existing=this.scheduleEntries().find(entry=>entry.id===schedulePath[1]);check(existing,'Schedule entry not found',404);this.requireTask(actor,scheduleEntryTask(existing));return this.deleteScheduleEntry(schedulePath[1],actor);}
@@ -1657,7 +1668,7 @@ export class InventoryStore extends DurableObject {
     return ordersWithCompletionDates(this,this.read('orders',[])).map(order=>decorateDispatchProgress({...order,deliveryIssues:deliveryIssues(order),drawingProgress:orderDrawingProgress(order,projects)},panels,loads));
   }
   readPublicCncSettings() {return this.cncSettings();}
-  async readPublicSchedule(credential,previous="") {const expected=this.read('schedule-display-token',''),provided=String(credential||'').trim();if(!expected||(!equal(await digest(expected),await digest(provided))&&!equal(await digest(expected.slice(0,6)),await digest(provided.toLowerCase()))))return null;const revision=this.scheduleRevision();if(previous===revision)return {unchanged:true,revision};const settings=this.scheduleSettings(),visible=new Set(settings.visibleUsernames),people=this.schedulePeople(settings);const {productionBookingDefaults,powderCoatingWorkingDays,...publicSettings}=settings;return {revision:this.scheduleRevision(),entries:this.scheduleEntries().filter(entry=>visible.has(entry.assignedUsername)).map(({id,date,startTime,endTime,title,project,projectId,assignedUsername,assignedTo,scheduleType,notes,isPlaceholder})=>({id,date,startTime,endTime,title,project,projectId,assignedUsername,assignedTo,scheduleType,notes,isPlaceholder})),people,settings:publicSettings};}
+  async readPublicSchedule(credential,previous="") {const expected=this.read('schedule-display-token',''),provided=String(credential||'').trim();if(!expected||(!equal(await digest(expected),await digest(provided))&&!equal(await digest(expected.slice(0,6)),await digest(provided.toLowerCase()))))return null;const revision=this.scheduleRevision();if(previous===revision)return {unchanged:true,revision};const settings=this.scheduleSettings(),visible=new Set(settings.visibleUsernames),people=this.schedulePeople(settings);const {productionBookingDefaults,powderCoatingWorkingDays,...publicSettings}=settings;return {revision:this.scheduleRevision(),entries:this.scheduleEntries().filter(entry=>visible.has(entry.assignedUsername)).map(({id,date,startTime,endTime,title,project,projectId,assignedUsername,assignedTo,scheduleType,notes,adminComments,isPlaceholder})=>({id,date,startTime,endTime,title,project,projectId,assignedUsername,assignedTo,scheduleType,notes,adminComments,isPlaceholder})),people,settings:publicSettings};}
   processSafetyExpiryReminders(timestamp=Date.now()){return processSafetyExpiryReminders(this,new Date(timestamp));}
   async processToolboxEmailQueue(){return processToolboxEmails(this);}
   async processNexviaConfirmationEmailQueue(){return processNexviaConfirmationEmails(this);}

@@ -49,3 +49,5 @@ assert.ok(start>=0&&end>start,'Published Undo cut handler is missing');
 const handler=html.slice(start,end);
 console.log('Production website Undo cut request:',JSON.stringify({correctRoute:handler.includes('/cnc/undo-completion'),post:handler.includes('method:"POST"'),jsonBody:handler.includes('JSON.stringify(payload)'),correctApi:html.includes('var BAKED_WORKER_URL = "https://panelstock-reports.matthewlakerdis.workers.dev"')}));
 assert.ok(handler.includes('/cnc/undo-completion')&&handler.includes('method:"POST"')&&handler.includes('JSON.stringify(payload)'),'Published Undo cut request differs from the tested implementation');
+
+assert.ok(source.includes('adminCommentsChange')&&source.includes('Only an admin can change admin comments')&&source.includes('schedule-admin-comments-updated'),'Production Worker is missing confirmed admin comment saving');

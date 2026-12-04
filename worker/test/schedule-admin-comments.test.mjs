@@ -19,6 +19,15 @@ test('only admins edit schedule issue comments and ordinary saves preserve them'
   assert.equal((await call('/schedule/'+entry.id,{...entry,adminComments:''})).status,403);
   assert.equal((await call('/schedule',{...draft,adminComments:'Not allowed'})).status,403);
   const {adminComments,...ordinary}=entry;assert.equal((await ok('/schedule/'+entry.id,{...ordinary,notes:'Updated normal note'})).entry.adminComments,draft.adminComments);
+  assert.equal((await call('/schedule/'+entry.id,{adminCommentsChange:{adminComments:'Denied',expectedUpdatedAt:entry.updatedAt}})).status,403);
+  token=admin;
+  const latest=(await ok('/schedule')).entries.find(row=>row.id===entry.id);
+  const saved=(await ok('/schedule/'+entry.id,{adminCommentsChange:{adminComments:'Still waiting for material',expectedUpdatedAt:latest.updatedAt}})).entry;
+  assert.equal(saved.adminComments,'Still waiting for material');assert.equal(saved.notes,'Updated normal note');assert.equal(saved.date,entry.date);
+  assert.equal((await ok('/schedule/updates/initial')).entries.find(row=>row.id===entry.id).adminComments,saved.adminComments);
+  assert.equal((await call('/schedule/'+entry.id,{adminCommentsChange:{adminComments:'Stale overwrite',expectedUpdatedAt:latest.updatedAt}})).status,409);
+  const settings=(await ok('/schedule/settings')).settings;await ok('/schedule/settings',{...settings,visibleUsernames:[...new Set([...settings.visibleUsernames,'staff'])]});
+  const share=await ok('/schedule/share');assert.equal((await ok('/schedule-display/data?token='+share.token)).entries.find(row=>row.id===entry.id).adminComments,saved.adminComments);
   token=admin;assert.equal((await ok('/schedule/'+entry.id,{...entry,adminComments:'Resolved'})).entry.adminComments,'Resolved');
   assert.equal((await ok('/schedule/'+entry.id,{...entry,adminComments:''})).entry.adminComments,'');
  }finally{await mf.dispose();}
